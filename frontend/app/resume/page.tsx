@@ -1393,7 +1393,7 @@ export default function ResumePage() {
                         <span style={{ color: "var(--accent)" }}>Turn your profile into a resume fast.</span>
                       </h2>
                       <p className="text-sm text-text-muted mb-8 max-w-md leading-relaxed">
-                        Your LinkedIn profile already contains most of what you need. Paste your LinkedIn profile URL and we'll guide you to export and import it in seconds.
+                        Your LinkedIn profile already contains most of what you need. Paste your LinkedIn profile URL and we&apos;ll guide you to export and import it in seconds.
                       </p>
 
                       {/* URL input row */}
@@ -1566,7 +1566,7 @@ export default function ResumePage() {
                       <Upload className="text-accent" size={32} />
                     </div>
                     <h3 className="text-xl font-black text-text mb-2">{uploading ? "Analyzing your resume..." : "Upload Existing Resume"}</h3>
-                    <p className="text-sm text-text-muted max-w-xs leading-relaxed">Already have a resume? Upload your PDF or Word doc and we'll parse & score it instantly.</p>
+                    <p className="text-sm text-text-muted max-w-xs leading-relaxed">Already have a resume? Upload your PDF or Word doc and we&apos;ll parse & score it instantly.</p>
                     <div className="mt-6 flex items-center gap-2 text-[10px] font-bold text-text-muted">
                       <span className="px-3 py-1 rounded-full border border-border bg-bg-raised">PDF</span>
                       <span className="px-3 py-1 rounded-full border border-border bg-bg-raised">DOCX</span>
