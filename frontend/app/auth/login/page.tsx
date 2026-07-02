@@ -4,8 +4,15 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { Mail, Lock, ArrowRight, Sparkles } from "lucide-react";
+import {
+  IconMail,
+  IconLock,
+  IconArrowRight,
+  IconBrandGoogle,
+  IconBrandGithub,
+} from "@tabler/icons-react";
 import { SiteLogo } from "@/components/SiteLogo";
+import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -17,34 +24,48 @@ export default function LoginPage() {
     e.preventDefault();
     setLoading(true);
 
-    const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-    const apiBase = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawApiUrl}/api/v1`;
+    const rawApiUrl =
+      process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+    const apiBase = rawApiUrl.endsWith("/api/v1")
+      ? rawApiUrl
+      : `${rawApiUrl}/api/v1`;
 
     try {
       const res = await fetch(`${apiBase}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password })
+        body: JSON.stringify({ email, password }),
       });
 
       if (res.ok) {
         const data = await res.json();
         localStorage.setItem("token", data.access_token);
-        
-        // Fetch user details to get the real name
+
         const userRes = await fetch(`${apiBase}/users/me`, {
-          headers: { Authorization: `Bearer ${data.access_token}` }
+          headers: { Authorization: `Bearer ${data.access_token}` },
         });
-        
+
         if (userRes.ok) {
           const userData = await userRes.json();
           localStorage.setItem("user", JSON.stringify(userData));
+          if (!userData.profession) {
+            router.push("/auth/onboarding");
+          } else {
+            router.push("/dashboard");
+          }
+        } else {
+          router.push("/dashboard");
         }
-
-        router.push("/dashboard");
       } else {
         const errData = await res.json();
-        alert(errData.detail || "Login failed");
+        // Parse validation errors from Pydantic
+        let errMsg = "Login failed";
+        if (typeof errData.detail === "string") {
+          errMsg = errData.detail;
+        } else if (Array.isArray(errData.detail)) {
+          errMsg = errData.detail.map((err: any) => err.msg).join("\n");
+        }
+        alert(errMsg);
       }
     } catch (err) {
       console.error(err);
@@ -54,33 +75,61 @@ export default function LoginPage() {
     }
   };
 
-  return (
-    <div className="min-h-screen bg-black flex items-center justify-center relative overflow-hidden px-4 font-sans selection:bg-cyan-500/30">
-      <div className="mesh-bg absolute inset-0 opacity-40" />
+  const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+  const apiBase = rawApiUrl.endsWith("/api/v1")
+    ? rawApiUrl
+    : `${rawApiUrl}/api/v1`;
 
-      {/* 🧬 Branding */}
-      <div className="absolute top-8 flex flex-col items-center z-20">
-        <SiteLogo className="w-12 h-12 animate-float" />
-        <span className="mt-3 text-[9px] font-black tracking-[0.6em] text-white/20 uppercase">Secure Portal</span>
+  return (
+    <div className="min-h-screen bg-bg flex items-center justify-center relative overflow-hidden px-4 font-sans text-text transition-colors duration-200">
+      {/* 🧭 Top Bar containing logo and theme switcher */}
+      <div className="absolute top-6 left-6 right-6 flex items-center justify-between z-20 max-w-6xl mx-auto">
+        <Link href="/" className="group flex items-center gap-3">
+          <SiteLogo className="w-12 h-12" />
+          <img
+            src="/careerzene-name-light.svg?v=2"
+            alt="CareerZene"
+            className="h-7 w-auto block dark:hidden"
+            draggable={false}
+          />
+          <img
+            src="/careerzene-name-dark.svg?v=2"
+            alt="CareerZene"
+            className="h-7 w-auto hidden dark:block"
+            draggable={false}
+          />
+        </Link>
+        <ThemeSwitcher />
       </div>
 
+      {/* Dotted background texture */}
+      <div className="absolute inset-0 pointer-events-none opacity-[0.15] bg-[radial-gradient(var(--border)_1.5px,transparent_1.5px)] [background-size:24px_24px]" />
+
       <motion.div
-        initial={{ opacity: 0, scale: 0.95 }}
+        initial={{ opacity: 0, scale: 0.97 }}
         animate={{ opacity: 1, scale: 1 }}
-        className="w-full max-w-[380px] bg-black/40 backdrop-blur-3xl p-8 lg:p-10 rounded-[2.5rem] border border-white/5 relative z-10 shadow-2xl"
+        transition={{ duration: 0.4 }}
+        className="w-full max-w-[380px] bg-bg-surface border border-border p-8 md:p-10 rounded-[2rem] relative z-10 shadow-sm mt-12"
       >
         <div className="text-center mb-8">
-          <h1 className="text-2xl font-black uppercase tracking-tighter text-white mb-1">Sign In</h1>
-          <p className="text-[9px] font-black text-white/20 uppercase tracking-[0.4em]">Welcome Back to HireFlow</p>
+          <h1 className="text-2xl font-semibold uppercase tracking-tight text-text mb-1 font-display">
+            Sign In
+          </h1>
+          <p className="text-[10px] font-bold text-text-muted uppercase tracking-[0.2em]">
+            Welcome Back to CareerZene
+          </p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="relative group">
-            <Mail className="absolute left-4 top-1/2 -translate-y-1/2 text-white/40 group-focus-within:text-cyan-400 transition-colors" size={16} />
+            <IconMail
+              className="absolute left-4 top-1/2 -translate-y-1/2 text-text-muted group-focus-within:text-accent transition-colors"
+              size={16}
+            />
             <input
               type="email"
               placeholder="Email"
-              className="w-full bg-white/[0.03] border border-white/10 rounded-xl py-3.5 pl-11 pr-4 text-xs text-white placeholder:text-white/20 focus:outline-none focus:border-cyan-500/50 transition-all font-bold"
+              className="w-full bg-bg-raised border border-border text-text placeholder:text-text-muted focus:border-accent/50 focus:outline-none transition-all rounded-xl py-3.5 pl-11 pr-4 text-xs font-bold"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -88,11 +137,14 @@ export default function LoginPage() {
           </div>
 
           <div className="relative group">
-            <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-white/40 group-focus-within:text-cyan-400 transition-colors" size={16} />
+            <IconLock
+              className="absolute left-4 top-1/2 -translate-y-1/2 text-text-muted group-focus-within:text-accent transition-colors"
+              size={16}
+            />
             <input
               type="password"
               placeholder="Password"
-              className="w-full bg-white/[0.03] border border-white/10 rounded-xl py-3.5 pl-11 pr-4 text-xs text-white placeholder:text-white/20 focus:outline-none focus:border-cyan-500/50 transition-all font-bold"
+              className="w-full bg-bg-raised border border-border text-text placeholder:text-text-muted focus:border-accent/50 focus:outline-none transition-all rounded-xl py-3.5 pl-11 pr-4 text-xs font-bold"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -102,16 +154,47 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full bg-white text-black py-4 rounded-xl font-black text-xs uppercase tracking-[0.3em] flex items-center justify-center gap-2 hover:bg-cyan-400 hover:text-white hover:shadow-[0_15px_30px_rgba(0,229,255,0.3)] hover:scale-[1.02] transition-all group mt-6"
+            className="w-full bg-accent hover:bg-accent-hover text-bg-surface py-3.5 rounded-xl font-bold text-xs uppercase tracking-[0.2em] flex items-center justify-center gap-2 hover:scale-[1.02] active:scale-[0.98] transition-all mt-6"
           >
             {loading ? "Signing In..." : "Sign In"}
-            {!loading && <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform" />}
+            {!loading && <IconArrowRight size={16} />}
           </button>
         </form>
 
-        <div className="mt-8 text-center space-y-4">
-          <p className="text-[10px] font-bold text-white/30 tracking-tight">
-            New here? <Link href="/auth/signup" className="text-white hover:text-cyan-400 font-black transition-colors">Create your free account</Link>
+        {/* 🔗 Social Login Divider & Buttons */}
+        <div className="relative my-6 flex items-center justify-center">
+          <div className="absolute inset-x-0 h-px bg-border" />
+          <span className="relative text-[9px] uppercase font-bold text-text-muted bg-bg-surface px-3 z-10">
+            Or continue with
+          </span>
+        </div>
+
+        <div className="flex gap-3">
+          <a
+            href={`${apiBase}/auth/google/login`}
+            className="flex-1 flex items-center justify-center gap-2 border border-border hover:bg-bg-raised text-text hover:border-accent/40 rounded-xl py-3.5 text-xs font-bold transition-all shadow-sm hover:scale-[1.02] active:scale-[0.98]"
+          >
+            <IconBrandGoogle size={16} className="text-accent" />
+            <span>Google</span>
+          </a>
+          <a
+            href={`${apiBase}/auth/github/login`}
+            className="flex-1 flex items-center justify-center gap-2 border border-border hover:bg-bg-raised text-text hover:border-accent/40 rounded-xl py-3.5 text-xs font-bold transition-all shadow-sm hover:scale-[1.02] active:scale-[0.98]"
+          >
+            <IconBrandGithub size={16} className="text-text-muted" />
+            <span>GitHub</span>
+          </a>
+        </div>
+
+        <div className="mt-8 text-center">
+          <p className="text-[11px] font-bold text-text-muted">
+            New here?{" "}
+            <Link
+              href="/auth/signup"
+              className="text-accent hover:underline font-bold transition-all"
+            >
+              Create your free account
+            </Link>
           </p>
         </div>
       </motion.div>

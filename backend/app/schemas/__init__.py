@@ -35,12 +35,13 @@ class TokenResponse(BaseModel):
 class UserBase(BaseModel):
     """Base user schema"""
     id: int
-    email: str
-    full_name: str
+    email: Optional[str] = None
+    full_name: Optional[str] = None
     phone: Optional[str] = None
 
 class UserResponse(UserBase):
     """User response schema"""
+    profession: Optional[str] = None
     
     class Config:
         from_attributes = True

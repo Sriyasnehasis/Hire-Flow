@@ -1,6 +1,7 @@
 import type { Config } from "tailwindcss";
 
 const config: Config = {
+  darkMode: "class",
   content: [
     "./app/**/*.{js,ts,jsx,tsx,mdx}",
     "./pages/**/*.{js,ts,jsx,tsx,mdx}",
@@ -25,7 +26,11 @@ const config: Config = {
         "text-muted": "var(--text-muted)",
         accent: "var(--accent)",
         "accent-soft": "var(--accent-soft)",
+        "accent-hover": "var(--accent-hover)",
+        "accent-2": "var(--accent-2)",
         border: "var(--border)",
+        success: "var(--success)",
+        warning: "var(--warning)",
       },
       borderRadius: {
         '3xl': '1.5rem',

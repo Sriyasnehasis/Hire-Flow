@@ -7,10 +7,8 @@ export function ThemeSwitcher() {
   const { theme: currentTheme, setTheme } = useTheme();
 
   const themes = [
-    { id: "sage", color: "#1A5C4B", label: "Sage" },
-    { id: "midnight", color: "#4CAF88", label: "Midnight" },
-    { id: "ember", color: "#C25A1A", label: "Ember" },
-    { id: "blueprint", color: "#2856A0", label: "Blueprint" },
+    { id: "light", color: "#C2762E", label: "Light Mode" },
+    { id: "dark", color: "#E8A23D", label: "Dark Mode" },
   ] as const;
 
   return (

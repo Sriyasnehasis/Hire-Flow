@@ -20,6 +20,95 @@ from app.models.user import User
 from app.schemas import UserSignUp, UserLogin, TokenResponse, UserResponse
 
 
+
+def seed_initial_user_data(db: Session, user_id: int):
+    """Automatically populate 5 default jobs, 1 mock HR contact, and 1 template for a cold start fix."""
+    from app.models.job import JobListing
+    from app.models.hr_contact import HRContact, EmailTemplate
+
+    # 1. Seed jobs (only if there are 0 jobs in the database)
+    if db.query(JobListing).count() == 0:
+        default_jobs = [
+            JobListing(
+                title="Frontend Developer",
+                company="Google",
+                location="Mountain View, CA",
+                description="Looking for a Frontend Developer with React, TypeScript, and TailwindCSS skills. You will work on designing scalable interfaces and collaborating with product teams.",
+                contact_email="careers@google.com",
+                is_scraped=True,
+                source="LinkedIn"
+            ),
+            JobListing(
+                title="Backend Software Engineer",
+                company="Netflix",
+                location="Los Gatos, CA",
+                description="Seeking a Backend Engineer proficient in Python, FastAPI, PostgreSQL, and Docker. Experience with microservices and AWS deployment is highly desired.",
+                contact_email="jobs@netflix.com",
+                is_scraped=True,
+                source="LinkedIn"
+            ),
+            JobListing(
+                title="DevOps & Infrastructure Engineer",
+                company="Stripe",
+                location="San Francisco, CA",
+                description="Join our DevOps team to manage Kubernetes clusters, build CI/CD pipelines using GitHub Actions, and automate infrastructure using Terraform.",
+                contact_email="recruiting@stripe.com",
+                is_scraped=True,
+                source="LinkedIn"
+            ),
+            JobListing(
+                title="Data Scientist / Analyst",
+                company="Airbnb",
+                location="San Francisco, CA",
+                description="We are looking for a Data Scientist to build predictive models, run A/B testing experiments, and perform data analysis using SQL and pandas.",
+                contact_email="hiring@airbnb.com",
+                is_scraped=True,
+                source="LinkedIn"
+            ),
+            JobListing(
+                title="Product Manager",
+                company="Uber",
+                location="San Francisco, CA",
+                description="Uber is seeking a Product Manager to lead feature prioritization, write strategy roadmaps, and define user-centric product requirements.",
+                contact_email="pm-hiring@uber.com",
+                is_scraped=True,
+                source="LinkedIn"
+            )
+        ]
+        db.add_all(default_jobs)
+        db.commit()
+
+    # 2. Seed 1 mock HR contact for outreach tracking
+    if db.query(HRContact).filter(HRContact.user_id == user_id).count() == 0:
+        mock_hr = HRContact(
+            user_id=user_id,
+            first_name="Sarah",
+            last_name="Jenkins",
+            email="sarah.jenkins@google.com",
+            phone="+1 (555) 019-2834",
+            company_name="Google",
+            job_title="Lead Talent Acquisition Partner",
+            department="Recruiting",
+            status="new",
+            source="LinkedIn",
+            notes="Connected with Sarah on LinkedIn. She recruits for frontend and engineering roles."
+        )
+        db.add(mock_hr)
+        db.commit()
+
+    # 3. Seed 1 default email outreach template
+    if db.query(EmailTemplate).filter(EmailTemplate.user_id == user_id).count() == 0:
+        default_template = EmailTemplate(
+            user_id=user_id,
+            name="Cold Job Inquiry",
+            subject="Inquiry: Opportunities at {company} - {full_name}",
+            body="Dear {first_name},\n\nI hope you are doing well.\n\nMy name is {full_name}, and I am a {profession} with a strong background in {skills}. I have been following {company}'s growth and would love to explore how my skills could support your recruiting goals.\n\nI've attached my resume and would welcome the opportunity to chat briefly.\n\nBest regards,\n{full_name}",
+            template_type="job_inquiry",
+            is_active=True
+        )
+        db.add(default_template)
+        db.commit()
+
 load_dotenv()
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -61,6 +150,11 @@ def signup(payload: UserSignUp, db: Session = Depends(get_db)):
         db.commit()
         db.refresh(user)
         print(f"[Signup] User created with ID: {user.id}")
+        try:
+            seed_initial_user_data(db, user.id)
+            print(f"[Signup] Seeded initial data for user {user.id}")
+        except Exception as seed_err:
+            print(f"[Signup] Seed error: {seed_err}")
 
         access_token = security_service.create_access_token({"sub": str(user.id)})
         refresh_token = security_service.create_refresh_token({"sub": str(user.id)})
@@ -281,6 +375,10 @@ async def github_callback(code: str, db: Session = Depends(get_db)):
 
         db.commit()
         db.refresh(user)
+        try:
+            seed_initial_user_data(db, user.id)
+        except Exception as seed_err:
+            print(f"[OAuth Seed Error] {seed_err}")
         return _oauth_success_redirect(user)
 
 
@@ -377,6 +475,10 @@ async def google_callback(code: str, db: Session = Depends(get_db)):
 
         db.commit()
         db.refresh(user)
+        try:
+            seed_initial_user_data(db, user.id)
+        except Exception as seed_err:
+            print(f"[OAuth Seed Error] {seed_err}")
         return _oauth_success_redirect(user)
 
 

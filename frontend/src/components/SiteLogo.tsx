@@ -9,43 +9,35 @@ interface SiteLogoProps {
 
 export const SiteLogo: React.FC<SiteLogoProps> = ({ className = "w-10 h-10", animated = true }) => {
   return (
-    <div className={className}>
-      <svg 
-        viewBox="0 0 100 100" 
-        preserveAspectRatio="xMidYMid meet" 
-        className="w-full h-full"
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        <style>
-          {`
-            .flow-line {
-              fill: none;
-              stroke-width: 8;
-              stroke-linecap: round;
-              stroke-dasharray: 40 60;
-              ${animated ? 'animation: stream 2s linear infinite;' : ''}
-            }
-
-            .cyan-line { stroke: #00e5ff; filter: drop-shadow(0 0 8px rgba(0, 229, 255, 0.4)); }
-            .grey-line { stroke: #4a4a4a; animation-delay: -0.5s; }
-            .white-line { stroke: #ffffff; animation-delay: -1s; opacity: 0.8; }
-
-            @keyframes stream {
-              from { stroke-dashoffset: 100; }
-              to { stroke-dashoffset: 0; }
-            }
-            .arrow-head { fill: #00e5ff; filter: drop-shadow(0 0 12px rgba(0, 229, 255, 0.6)); }
-          `}
-        </style>
-
-        {/* Triple Flow Paths */}
-        <path className="flow-line white-line" d="M10 70 Q 30 70, 50 40" />
-        <path className="flow-line grey-line" d="M10 50 Q 30 50, 60 30" />
-        <path className="flow-line cyan-line" d="M10 30 Q 30 30, 70 20" />
-        
-        {/* Animated Arrow Head */}
-        <path className="arrow-head" d="M75 10 L95 20 L75 30 Z" />
-      </svg>
+    <div className={`${className} shrink-0`} style={{ flexShrink: 0 }}>
+      <style>{`
+        @keyframes cz-in {
+          0%   { opacity: 0; transform: scale(0.6) rotate(-12deg); }
+          65%  { opacity: 1; transform: scale(1.07) rotate(2deg); }
+          100% { opacity: 1; transform: scale(1) rotate(0deg); }
+        }
+        @keyframes cz-float {
+          0%,100% { transform: translateY(0px); }
+          50%      { transform: translateY(-2px); }
+        }
+        .cz-img {
+          width: 100%;
+          height: 100%;
+          object-fit: contain;
+          display: block;
+        }
+        .cz-animated {
+          animation:
+            cz-in 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) forwards,
+            cz-float 3.5s ease-in-out 0.7s infinite;
+        }
+      `}</style>
+      <img
+        src="/careerzene-logo-icon.svg?v=2"
+        alt="CareerZene"
+        className={`cz-img${animated ? ' cz-animated' : ''}`}
+        draggable={false}
+      />
     </div>
   );
 };

@@ -14,22 +14,71 @@ import datetime
 
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
 
+def ensure_user_resume_text(user: User, db: Session) -> str:
+    """Ensures user.resume_text is populated, fallback to loading/compiling from current active Resume."""
+    if user.resume_text:
+        return user.resume_text
+        
+    from app.models.resume import Resume
+    from app.utils.resume_helpers import compile_resume_text
+    current_resume = db.query(Resume).filter(
+        Resume.user_id == user.id,
+        Resume.is_current == True
+    ).first()
+    
+    if current_resume:
+        if not current_resume.raw_text:
+            current_resume.raw_text = compile_resume_text(current_resume)
+        user.resume_text = current_resume.raw_text
+        db.commit()
+        return user.resume_text
+        
+    raise HTTPException(status_code=400, detail="Please upload your resume first")
+
 
 @router.get("/search")
 async def search_live_jobs(
     keyword: str = Query("Software Developer", description="Job search keyword"),
     location: str = Query("India", description="Location"),
+    db: Session = Depends(get_db)
 ):
     """
-    Search live jobs from Adzuna API.
-    Returns real-time job listings from the Adzuna job board.
+    Search jobs in our database (which were populated by sync-live).
     """
     try:
-        data = await fetch_india_jobs(keyword=keyword, location=location)
-        jobs = data.get("results", [])
+        query = db.query(JobListing)
+        
+        if keyword:
+            keyword_lower = keyword.lower()
+            query = query.filter(
+                (JobListing.title.ilike(f"%{keyword_lower}%")) |
+                (JobListing.description.ilike(f"%{keyword_lower}%")) |
+                (JobListing.company.ilike(f"%{keyword_lower}%"))
+            )
+            
+        if location and location.lower() not in ["india", "remote"]:
+            location_lower = location.lower()
+            query = query.filter(JobListing.location.ilike(f"%{location_lower}%"))
+            
+        results = query.order_by(JobListing.created_at.desc()).limit(50).all()
+        
+        formatted_jobs = []
+        for job in results:
+            formatted_jobs.append({
+                "id": job.id,
+                "title": job.title,
+                "company": job.company,
+                "location": job.location,
+                "description": job.description,
+                "redirect_url": job.job_url,
+                "url": job.job_url,
+                "created": job.created_at.isoformat() if job.created_at else None,
+                "source": job.source
+            })
+            
         return {
-            "jobs": jobs,
-            "total": data.get("count", 0),
+            "jobs": formatted_jobs,
+            "total": len(formatted_jobs),
             "query": keyword,
             "location": location,
         }
@@ -107,24 +156,23 @@ async def sync_live_jobs_to_db(
     db: Session = Depends(get_db),
 ):
     """
-    Pull live jobs from Adzuna and store them in PostgreSQL for matching.
+    Pull live jobs from Adzuna, RemoteOK, and Arbeitnow and store them in PostgreSQL for matching.
     This powers profile-based recommendations without any demo dataset.
     """
     if request.max_results < 1 or request.max_results > 100:
         raise HTTPException(status_code=400, detail="max_results must be between 1 and 100")
 
-    data = await fetch_india_jobs(keyword=request.keyword, location=request.location)
-    jobs = data.get("results", [])[: request.max_results]
+    from app.services.job_aggregator import fetch_aggregated_jobs
+    jobs = await fetch_aggregated_jobs(keyword=request.keyword, location=request.location)
+    jobs = jobs[: request.max_results]
 
     created = 0
     skipped = 0
 
     for item in jobs:
         title = (item.get("title") or "").strip()
-        company = (item.get("company") or {}).get("display_name") if isinstance(item.get("company"), dict) else item.get("company")
-        company = (company or "Unknown Company").strip()
-        location = (item.get("location") or {}).get("display_name") if isinstance(item.get("location"), dict) else item.get("location")
-        location = (location or "India").strip()
+        company = (item.get("company") or "Unknown Company").strip()
+        location = (item.get("location") or "Remote").strip()
 
         if not title:
             skipped += 1
@@ -147,7 +195,7 @@ async def sync_live_jobs_to_db(
                 description=item.get("description") or "",
                 contact_email=None,
                 is_scraped=True,
-                source="adzuna",
+                source=item.get("source") or "aggregator",
                 job_url=item.get("redirect_url") or item.get("url"),
                 created_at=datetime.datetime.utcnow(),
             )
@@ -184,8 +232,7 @@ async def save_and_apply(
     user = db.query(User).filter(User.id == current_user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    if not user.resume_text:
-        raise HTTPException(status_code=400, detail="Please upload your resume first")
+    ensure_user_resume_text(user, db)
     
     # Save the job
     new_job = JobListing(
@@ -251,8 +298,9 @@ async def get_latest_analysis(user_id: int, db: Session = Depends(get_db)):
     """
     # 1. Fetch User and Resume
     user = db.query(User).filter(User.id == user_id).first()
-    if not user or not user.resume_text:
-        raise HTTPException(status_code=404, detail="Please upload your resume first.")
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    ensure_user_resume_text(user, db)
 
     # 2. Fetch the most recently scraped job
     latest_job = db.query(JobListing).order_by(JobListing.id.desc()).first()
@@ -284,47 +332,104 @@ async def get_my_recommendations(
     current_user_id: int = Depends(security_service.get_user_from_token),
     db: Session = Depends(get_db)
 ):
-    """Get personalized job recommendations for current user based on their resume"""
+    """
+    Get personalized job recommendations for current user based on their resume.
+    Fetches LIVE real-world jobs dynamically from the aggregator (Adzuna, RemoteOK, Arbeitnow) based on user's profile.
+    """
     user = db.query(User).filter(User.id == current_user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    if not user.resume_text:
-        raise HTTPException(status_code=400, detail="Please upload your resume first")
+        
+    try:
+        resume_text = ensure_user_resume_text(user, db)
+    except HTTPException:
+        resume_text = ""
+    
+    # 1. Determine keyword search based on user profile
+    search_keyword = "Software Developer"
+    if user.preferred_roles and len(user.preferred_roles) > 0:
+        search_keyword = user.preferred_roles[0]
+    elif user.profession:
+        search_keyword = user.profession
+        
+    # 2. Sync live jobs from aggregator dynamically
+    try:
+        from app.services.job_aggregator import fetch_aggregated_jobs
+        live_jobs = await fetch_aggregated_jobs(keyword=search_keyword, location="India")
+        
+        # Save live jobs in DB
+        for item in live_jobs:
+            title = (item.get("title") or "").strip()
+            company = (item.get("company") or "Unknown Company").strip()
+            location = (item.get("location") or "Remote").strip()
 
-    all_jobs = db.query(JobListing).all()
-    if not all_jobs:
-        return {"recommendations": [], "message": "No jobs available. Try again later."}
+            if not title:
+                continue
+
+            exists = db.query(JobListing).filter(
+                JobListing.title == title,
+                JobListing.company == company,
+                JobListing.location == location,
+            ).first()
+            
+            if not exists:
+                db.add(
+                    JobListing(
+                        title=title,
+                        company=company,
+                        location=location,
+                        description=item.get("description") or "",
+                        is_scraped=True,
+                        source=item.get("source") or "aggregator",
+                        job_url=item.get("redirect_url") or item.get("url"),
+                        created_at=datetime.datetime.utcnow(),
+                    )
+                )
+        db.commit()
+    except Exception as e:
+        print(f"[RECOMMENDATIONS SYNC ERROR] Failed to fetch live jobs: {e}")
+        # Continue with whatever we have in the DB if sync fails
+        
+    # 3. Pull latest 30 jobs matching the keyword or general listings
+    keyword_like = f"%{search_keyword}%"
+    jobs = db.query(JobListing).filter(
+        (JobListing.title.ilike(keyword_like)) |
+        (JobListing.description.ilike(keyword_like))
+    ).order_by(JobListing.created_at.desc()).limit(30).all()
+    
+    # If not enough jobs, just pull latest 30 general jobs
+    if len(jobs) < 5:
+        jobs = db.query(JobListing).order_by(JobListing.created_at.desc()).limit(30).all()
 
     recommendations = []
-    for job in all_jobs:
-        try:
-            if not job.description:
-                continue
-            
-            analysis = _rule_based_ats(user.resume_text, job.description)
-            recommendations.append({
-                "job_id": job.id,
-                "title": job.title,
-                "company": job.company or "Unknown",
-                "location": job.location or "Remote",
-                "score": analysis["score"],
-                "matched_skills": analysis.get("matched_skills", []),
-                "missing_skills": analysis.get("missing_skills", []),
-                "feedback": analysis.get("feedback", "")
-            })
-        except Exception as e:
-            continue
+    for job in jobs:
+        jd = job.description or ""
+        # Quick keyword overlap score
+        resume_words = set(resume_text.lower().split())
+        jd_words = set(w for w in jd.lower().split() if len(w) > 3)
+        matched = resume_words & jd_words
+        score = round((len(matched) / max(len(jd_words), 1)) * 100, 1)
 
-    # Sort by match score (highest first)
+        recommendations.append({
+            "job_id": job.id,
+            "title": job.title,
+            "company": job.company or "Unknown",
+            "location": job.location or "Remote",
+            "description": jd,
+            "score": min(score, 99),
+            "redirect_url": job.job_url,
+            "source": job.source
+        })
+
+    # Sort highest match first
     recommendations.sort(key=lambda x: x["score"], reverse=True)
-    
+
     return {
-        "recommendations": recommendations[:10],  # Top 10 matches
-        "total_jobs_analyzed": len(recommendations),
-        "user_skills": user.primary_skills
+        "recommendations": recommendations[:20],
+        "total": len(recommendations),
+        "resume_present": bool(resume_text),
+        "user_skills": user.primary_skills or []
     }
-
-
 @router.get("/recommendations/{user_id}")
 async def get_recommendations(user_id: int, db: Session = Depends(get_db)):
     """Matches user resume against ALL jobs to find the top matches."""
@@ -332,8 +437,7 @@ async def get_recommendations(user_id: int, db: Session = Depends(get_db)):
         user = db.query(User).filter(User.id == user_id).first()
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
-        if not user.resume_text:
-            raise HTTPException(status_code=400, detail="Please upload your resume first")
+        ensure_user_resume_text(user, db)
 
         all_jobs = db.query(JobListing).all()
         if not all_jobs:
@@ -415,16 +519,16 @@ async def get_skill_gap(
     """
     # Get user and job
     user = db.query(User).filter(User.id == current_user_id).first()
-    if not user or not user.resume_text:
-        raise HTTPException(status_code=400, detail="Please upload your resume first")
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    ensure_user_resume_text(user, db)
     
     job = db.query(JobListing).filter(JobListing.id == job_id).first()
     if not job or not job.description:
         raise HTTPException(status_code=404, detail="Job not found")
     
-    # Calculate detailed skill gaps
-    skill_gaps = ats_analyzer.calculate_skill_gaps(user.resume_text, job.description)
-    keyword_match = ats_analyzer.calculate_keyword_match(user.resume_text, job.description)
+    # Calculate detailed skill gaps dynamically
+    dynamic_report = await ats_analyzer.analyze_resume_dynamic(user.resume_text, job.description)
     
     return {
         "job": {
@@ -433,14 +537,15 @@ async def get_skill_gap(
             "company": job.company,
             "location": job.location
         },
-        "overall_match": keyword_match["match_percentage"],
-        "matched_count": keyword_match["matched_count"],
-        "total_required": keyword_match["total_required_skills"],
-        "category_gaps": skill_gaps["category_gaps"],
-        "priority_skills_to_learn": skill_gaps["priority_skills"],
-        "ats_score": skill_gaps["ats_score"],
-        "matched_keywords": keyword_match["matched_keywords"],
-        "missing_keywords": keyword_match["missing_keywords"]
+        "overall_match_percentage": dynamic_report["overall_match_percentage"],
+        "overall_match": dynamic_report["overall_match_percentage"],
+        "category_gaps": dynamic_report["category_gaps"],
+        "priority_skills": dynamic_report["priority_skills"],
+        "matched_keywords": dynamic_report["matched_keywords"],
+        "matched_skills": dynamic_report["matched_keywords"],
+        "missing_keywords": dynamic_report["missing_keywords"],
+        "missing_skills": dynamic_report["missing_keywords"],
+        "learning_path": dynamic_report["learning_path"]
     }
 
 
@@ -457,27 +562,26 @@ async def analyze_resume_vs_job(
         raise HTTPException(status_code=400, detail="Resume and job description are required")
     
     try:
-        # Get detailed analysis
-        skill_gaps = ats_analyzer.calculate_skill_gaps(request.resume_text, request.job_description)
-        keyword_match = ats_analyzer.calculate_keyword_match(request.resume_text, request.job_description)
+        dynamic_report = await ats_analyzer.analyze_resume_dynamic(request.resume_text, request.job_description)
         formatting = ats_analyzer.check_formatting_compliance(request.resume_text)
         
-        # Generate learning resources
-        learning_path = ats_analyzer.generate_learning_path(skill_gaps["priority_skills"])
-        
         return {
-            "overall_match_percentage": keyword_match["match_percentage"],
-            "matched_skills": keyword_match["matched_keywords"],
-            "missing_skills": keyword_match["missing_keywords"],
-            "category_analysis": skill_gaps["category_gaps"],
-            "priority_skills": skill_gaps["priority_skills"],
-            "ats_score": skill_gaps["ats_score"],
+            "overall_match_percentage": dynamic_report["overall_match_percentage"],
+            "overall_match": dynamic_report["overall_match_percentage"],
+            "matched_skills": dynamic_report["matched_keywords"],
+            "matched_keywords": dynamic_report["matched_keywords"],
+            "missing_skills": dynamic_report["missing_keywords"],
+            "missing_keywords": dynamic_report["missing_keywords"],
+            "category_analysis": dynamic_report["category_gaps"],
+            "category_gaps": dynamic_report["category_gaps"],
+            "priority_skills": dynamic_report["priority_skills"],
+            "ats_score": dynamic_report["overall_match_percentage"],
             "formatting_compliant": formatting["is_ats_compliant"],
             "formatting_issues": formatting["issues"],
-            "learning_path": learning_path,
+            "learning_path": dynamic_report["learning_path"],
             "recommendation": {
-                "status": "excellent" if keyword_match["match_percentage"] >= 75 else "good" if keyword_match["match_percentage"] >= 50 else "needs improvement",
-                "message": f"Your profile matches {keyword_match['match_percentage']}% of required skills"
+                "status": "excellent" if dynamic_report["overall_match_percentage"] >= 75 else "good" if dynamic_report["overall_match_percentage"] >= 50 else "needs improvement",
+                "message": f"Your profile matches {dynamic_report['overall_match_percentage']}% of required skills"
             }
         }
     except Exception as e:
@@ -494,19 +598,18 @@ async def get_improvement_resources(
     Get personalized learning resources to bridge skill gaps for a job.
     """
     user = db.query(User).filter(User.id == current_user_id).first()
-    if not user or not user.resume_text:
-        raise HTTPException(status_code=400, detail="Please upload your resume first")
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    ensure_user_resume_text(user, db)
     
     job = db.query(JobListing).filter(JobListing.id == job_id).first()
     if not job or not job.description:
         raise HTTPException(status_code=404, detail="Job not found")
     
-    # Get missing skills
-    skill_gaps = ats_analyzer.calculate_skill_gaps(user.resume_text, job.description)
-    priority_skills = skill_gaps["priority_skills"]
-    
-    # Get learning resources
-    learning_path = ats_analyzer.generate_learning_path(priority_skills)
+    # Get learning resources dynamically
+    dynamic_report = await ats_analyzer.analyze_resume_dynamic(user.resume_text, job.description)
+    priority_skills = dynamic_report["priority_skills"]
+    learning_path = dynamic_report["learning_path"]
     
     return {
         "job": {
@@ -515,15 +618,15 @@ async def get_improvement_resources(
             "company": job.company
         },
         "priority_skills": priority_skills,
-        "learning_resources": learning_path["resources"],
-        "total_training_hours": learning_path["total_hours"],
-        "estimated_weeks": learning_path["estimated_weeks"],
-        "recommendation": learning_path["recommendation"],
+        "learning_resources": learning_path.get("resources", {}),
+        "total_training_hours": learning_path.get("total_hours", 0),
+        "estimated_weeks": learning_path.get("estimated_weeks", 0),
+        "recommendation": learning_path.get("recommendation", ""),
         "action_plan": [
-            f"Week 1-{learning_path['estimated_weeks']}: Learn {', '.join(priority_skills[:3])}",
+            f"Week 1-{learning_path.get('estimated_weeks', 2)}: Learn {', '.join(priority_skills[:3])}",
             "Practice with real projects",
             "Update resume with new skills",
-            f"Reapply to this job after {learning_path['estimated_weeks']} weeks"
+            f"Reapply to this job after {learning_path.get('estimated_weeks', 2)} weeks"
         ]
     }
 
@@ -538,8 +641,9 @@ async def get_skill_analysis(
     Shows strengths, gaps, and recommendations.
     """
     user = db.query(User).filter(User.id == current_user_id).first()
-    if not user or not user.resume_text:
-        raise HTTPException(status_code=400, detail="Please upload your resume first")
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    ensure_user_resume_text(user, db)
     
     all_jobs = db.query(JobListing).all()
     if not all_jobs:
@@ -553,10 +657,11 @@ async def get_skill_analysis(
         if not job.description:
             continue
         
-        gaps = ats_analyzer.calculate_skill_gaps(user.resume_text, job.description)
+        dynamic_report = await ats_analyzer.analyze_resume_dynamic(user.resume_text, job.description)
+        category_gaps = dynamic_report["category_gaps"]
         
         # Track which skills appear most frequently in job descriptions
-        for category, gap_info in gaps["category_gaps"].items():
+        for category, gap_info in category_gaps.items():
             if category not in max_gaps:
                 max_gaps[category] = {"gap": 0, "missing": []}
             

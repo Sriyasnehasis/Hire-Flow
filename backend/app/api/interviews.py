@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from typing import List, Optional
-from app.core.db import get_db
+from app.core.db import get_db, raw_db
 from app.core.security import security_service
 from app.services.interview_service import mock_interview_service, InterviewRole
 from pydantic import BaseModel
@@ -51,10 +51,28 @@ async def get_available_roles():
         "message": "Available interview roles"
     }
 
+@router.get("/past-sessions")
+async def get_past_sessions(
+    current_user_id: int = Depends(security_service.get_user_from_token),
+):
+    """Retrieve user's historical interview logs from MongoDB"""
+    try:
+        cursor = raw_db.interview_sessions.find({"user_id": current_user_id}).sort("created_at", -1)
+        sessions = []
+        async for doc in cursor:
+            # Map ObjectId to string
+            doc["_id"] = str(doc["_id"])
+            sessions.append(doc)
+        return sessions
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch past sessions: {str(e)}")
+
+
 @router.post("/start-session")
 async def start_interview(
     request: StartInterviewRequest,
     current_user_id: int = Depends(security_service.get_user_from_token),
+    db: Session = Depends(get_db)
 ):
     """
     Start a LIVE voice interview with AI
@@ -101,7 +119,7 @@ async def start_interview(
         print(f"[INTERVIEW] Starting interview for user {current_user_id}, role: {role}")
         
         # Start interview session
-        session_data = mock_interview_service.start_interview(current_user_id, role)
+        session_data = await mock_interview_service.start_interview_dynamic(current_user_id, role, db)
         print(f"[INTERVIEW] Session created: {session_data['session_id']}")
         
         return {
@@ -283,6 +301,16 @@ async def end_interview(
     try:
         report = mock_interview_service.end_interview(session_id)
         
+        # Save session report to MongoDB
+        from datetime import datetime
+        report_doc = dict(report)
+        report_doc["user_id"] = current_user_id
+        report_doc["created_at"] = datetime.utcnow().isoformat()
+        try:
+            await raw_db.interview_sessions.insert_one(report_doc)
+        except Exception as db_err:
+            print(f"[DB ERROR] Failed to save session to MongoDB: {db_err}")
+        
         return {
             "status": "interview_completed",
             "report": {
@@ -303,3 +331,88 @@ async def end_interview(
         raise HTTPException(status_code=500, detail=f"Error ending interview: {str(e)}")
 
 
+
+# --- Delivery Feedback Endpoint ----------------------------------------------
+class DeliveryMetricsRequest(BaseModel):
+    transcript: str
+    duration_seconds: float
+    session_id: Optional[str] = None
+
+@router.post("/analyze-delivery")
+async def analyze_delivery(
+    request: DeliveryMetricsRequest,
+    current_user_id: int = Depends(security_service.get_user_from_token),
+):
+    """
+    Analyzes HOW the user spoke (delivery), not just WHAT they said.
+    Computes: WPM, filler word count, clarity score, pacing rating.
+    Called from frontend after each voice answer is transcribed.
+    """
+    import re
+
+    transcript = request.transcript.strip()
+    duration = max(request.duration_seconds, 1)
+
+    # 1. Word count & WPM
+    words = transcript.split()
+    word_count = len(words)
+    wpm = round((word_count / duration) * 60, 1)
+
+    # 2. Filler word detection
+    FILLER_WORDS = [
+        "um", "uh", "like", "you know", "basically", "literally",
+        "actually", "honestly", "right", "so", "kind of", "sort of",
+        "i mean", "you see", "well", "okay so"
+    ]
+    transcript_lower = transcript.lower()
+    filler_count = 0
+    filler_found = []
+    for filler in FILLER_WORDS:
+        pattern = r'\b' + re.escape(filler) + r'\b'
+        matches = re.findall(pattern, transcript_lower)
+        if matches:
+            filler_count += len(matches)
+            filler_found.append(filler)
+
+    # 3. Pacing rating
+    if wpm < 100:
+        pacing_label = "Too Slow"
+        pacing_score = 50
+    elif wpm <= 150:
+        pacing_label = "Perfect"
+        pacing_score = 100
+    elif wpm <= 180:
+        pacing_label = "Slightly Fast"
+        pacing_score = 75
+    else:
+        pacing_label = "Too Fast"
+        pacing_score = 40
+
+    # 4. Clarity score (penalize filler words)
+    filler_rate = filler_count / max(word_count, 1)
+    clarity_score = max(0, round((1 - filler_rate * 5) * 100))
+
+    # 5. Overall delivery score
+    delivery_score = round((clarity_score * 0.5 + pacing_score * 0.5))
+
+    return {
+        "wpm": wpm,
+        "word_count": word_count,
+        "duration_seconds": duration,
+        "filler_count": filler_count,
+        "filler_words_found": list(set(filler_found)),
+        "pacing_label": pacing_label,
+        "pacing_score": pacing_score,
+        "clarity_score": clarity_score,
+        "delivery_score": delivery_score,
+        "metrics": {
+            "content": None,       # filled by AI answer scoring
+            "clarity": clarity_score,
+            "pacing": pacing_score,
+        },
+        "tips": (
+            f"You used {filler_count} filler word(s)  try pausing instead. " if filler_count > 3 else ""
+        ) + (
+            f"Speaking at {wpm} WPM  aim for 120-150 WPM for clarity. " if pacing_score < 80 else "Great pacing! "
+        )
+    }

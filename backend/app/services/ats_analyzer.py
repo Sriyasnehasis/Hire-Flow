@@ -19,6 +19,130 @@ class ATSAnalyzer:
         "Mobile": ["react native", "flutter", "swift", "kotlin", "ios", "android"],
     }
     
+    @classmethod
+    async def analyze_resume_dynamic(
+        cls,
+        resume_text: str,
+        job_description: str
+    ) -> Dict[str, Any]:
+        """
+        Dynamically analyze resume against a job description using Gemini AI.
+        Groups skills into context-aware categories and matches them.
+        """
+        from app.services.ai_service import _call_ai, GEMINI_AVAILABLE, GROQ_AVAILABLE, OPENROUTER_AVAILABLE
+        from app.services.ai_service import _rule_based_ats
+        
+        if not resume_text or not job_description:
+            return {
+                "overall_match_percentage": 0,
+                "matched_keywords": [],
+                "missing_keywords": [],
+                "category_gaps": {},
+                "priority_skills": [],
+                "learning_path": {"resources": {}, "total_hours": 0, "estimated_weeks": 0, "recommendation": ""}
+            }
+            
+        # Fallback to rule-based analysis if AI APIs are offline
+        if not (GEMINI_AVAILABLE or GROQ_AVAILABLE or OPENROUTER_AVAILABLE):
+            rule_based = _rule_based_ats(resume_text, job_description)
+            # Adapt schema to match
+            category_gaps = {}
+            for cat, pct in rule_based.get("chart_data", {}).items():
+                category_gaps[cat] = {
+                    "job_requires": [cat.lower()],
+                    "you_have": [cat.lower()] if pct > 0 else [],
+                    "you_need": [] if pct > 0 else [cat.lower()],
+                    "gap_percentage": 100 - pct,
+                    "match_percentage": pct
+                }
+            return {
+                "overall_match_percentage": rule_based["score"],
+                "matched_keywords": rule_based["matched_skills"],
+                "missing_keywords": rule_based["missing_skills"],
+                "category_gaps": category_gaps,
+                "priority_skills": rule_based["missing_skills"][:3],
+                "learning_path": {"resources": {}, "total_hours": 0, "estimated_weeks": 0, "recommendation": ""}
+            }
+            
+        prompt = f"""You are an expert technical recruiter and resume parser.
+Analyze the candidate's resume against the job description below.
+
+JOB DESCRIPTION:
+{job_description}
+
+CANDIDATE RESUME:
+{resume_text}
+
+Analyze the skills required for the job and match them against the candidate's resume.
+1. Group the extracted skills into 3-5 logical categories (e.g. Core Domain Skills, Software & Tools, Soft Skills, Leadership & Management, etc.) that are contextual and highly relevant to this specific job.
+2. For each category:
+   - Identify the skills required by the job.
+   - Identify which of those skills the candidate already has in their resume.
+   - Identify which of those skills the candidate is missing.
+   - Compute the gap percentage (missing count / required count * 100).
+3. Compute an overall match percentage (0-100) based on all matched vs required skills.
+4. List the top 3-5 priority skills the candidate needs to learn to bridge the gaps.
+5. Create a mini learning path with estimated learning hours and online course recommendation.
+
+Format the response in JSON with exactly this structure:
+{{
+  "overall_match_percentage": <int 0-100>,
+  "matched_keywords": ["skill1", "skill2", ...],
+  "missing_keywords": ["skill3", "skill4", ...],
+  "category_gaps": {{
+    "Category Name (e.g., Domain Expertise)": {{
+      "job_requires": ["skill1", "skill3"],
+      "you_have": ["skill1"],
+      "you_need": ["skill3"],
+      "gap_percentage": 50,
+      "match_percentage": 50
+    }},
+    ...
+  }},
+  "priority_skills": ["skill3", ...],
+  "learning_path": {{
+    "resources": {{
+      "skill3": {{
+        "platform": "Online Course",
+        "hours": 10,
+        "url": "https://www.coursera.org"
+      }}
+    }},
+    "total_hours": <int hours>,
+    "estimated_weeks": <int weeks>,
+    "recommendation": "<1 sentence overall recommendation>"
+  }}
+}}
+
+Return ONLY valid JSON. Do not write any markdown blocks (like ```json) or extra text.
+"""
+        try:
+            result = await _call_ai(prompt, expect_json=True)
+            if isinstance(result, dict) and "overall_match_percentage" in result:
+                return result
+        except Exception as e:
+            print(f"[AI ATS ANALYZER ERROR] Dynamic analysis failed: {e}")
+            
+        # Graceful fallback to rule-based if anything goes wrong
+        rule_based = _rule_based_ats(resume_text, job_description)
+        category_gaps = {}
+        for cat, pct in rule_based.get("chart_data", {}).items():
+            category_gaps[cat] = {
+                "job_requires": [cat.lower()],
+                "you_have": [cat.lower()] if pct > 0 else [],
+                "you_need": [] if pct > 0 else [cat.lower()],
+                "gap_percentage": 100 - pct,
+                "match_percentage": pct
+            }
+        return {
+            "overall_match_percentage": rule_based["score"],
+            "matched_keywords": rule_based["matched_skills"],
+            "missing_keywords": rule_based["missing_skills"],
+            "category_gaps": category_gaps,
+            "priority_skills": rule_based["missing_skills"][:3],
+            "learning_path": {"resources": {}, "total_hours": 0, "estimated_weeks": 0, "recommendation": ""}
+        }
+
     @staticmethod
     def analyze_resume(
         resume_text: str,

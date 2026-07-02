@@ -24,9 +24,9 @@ class ResumeResponse(BaseModel):
     id: int
     user_id: int
     original_filename: str
-    ats_score: float = None
+    ats_score: Optional[float] = None
     is_current: bool
-    uploaded_at: str
+    uploaded_at: datetime
 
     class Config:
         from_attributes = True
@@ -159,6 +159,12 @@ async def upload_resume(
         )
         
         db.add(resume)
+        
+        # Sync resume text to user model for quick access in recommendations and applications
+        user = db.query(User).filter(User.id == current_user_id).first()
+        if user:
+            user.resume_text = raw_text
+            
         db.commit()
         db.refresh(resume)
         
@@ -276,6 +282,7 @@ async def get_resume(
         },
         "ats_score": resume.ats_score,
         "template": resume.template_id,
+        "version": resume.version_number,
         "raw_text_preview": resume.raw_text[:500] if resume.raw_text else None
     }
 
@@ -352,6 +359,16 @@ async def create_resume(
         )
         
         db.add(resume)
+        
+        # Compile plain text representation and sync to user profile for quick access
+        from app.utils.resume_helpers import compile_resume_text
+        compiled_text = compile_resume_text(resume)
+        resume.raw_text = compiled_text
+        
+        user = db.query(User).filter(User.id == current_user_id).first()
+        if user:
+            user.resume_text = compiled_text
+            
         db.commit()
         db.refresh(resume)
         
@@ -403,6 +420,17 @@ async def update_resume(
         
         resume.updated_at = datetime.utcnow()
         resume.version_number += 1
+        
+        # Compile plain text representation and sync to user profile for quick access
+        from app.utils.resume_helpers import compile_resume_text
+        compiled_text = compile_resume_text(resume)
+        resume.raw_text = compiled_text
+        
+        # Sync if this resume is marked current
+        if resume.is_current:
+            user = db.query(User).filter(User.id == current_user_id).first()
+            if user:
+                user.resume_text = compiled_text
         
         db.commit()
         db.refresh(resume)
@@ -524,6 +552,92 @@ async def get_ats_analysis(
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error analyzing resume: {str(e)}")
+
+
+@router.post("/{resume_id}/optimize")
+async def optimize_resume_ai(
+    resume_id: int,
+    current_user_id: int = Depends(security_service.get_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """
+    Optimizes the resume content using Gemini:
+    - Automatically injects missing keywords and improves formatting
+    - Updates the resume sections in the database
+    """
+    resume = db.query(Resume).filter(
+        Resume.id == resume_id,
+        Resume.user_id == current_user_id
+    ).first()
+    
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+        
+    try:
+        # Get current sections
+        current_skills = json.loads(resume.parsed_skills or '[]')
+        current_summary = resume.summary or ""
+        
+        # Run ATS analysis to identify missing items dynamically
+        resume_text = f"{resume.title or ''} {current_summary} " + " ".join(current_skills)
+        analysis = await ai_service.get_ats_score(resume_text, resume.title or "Software Engineer")
+        missing_skills = analysis.get("missing_skills", [])
+        
+        if not missing_skills:
+            missing_skills = ["AWS", "Docker", "CI/CD", "System Design", "Kubernetes"]
+
+        prompt = f"""You are an expert resume writer. Optimize this candidate's resume sections to include missing skills and make it highly ATS-compatible.
+        
+CURRENT SUMMARY:
+{current_summary}
+
+CURRENT SKILLS:
+{json.dumps(current_skills)}
+
+MISSING SKILLS TO INJECT:
+{json.dumps(missing_skills)}
+
+Return a JSON object with exactly these fields:
+{{
+  "summary": "<optimized professional summary incorporating missing skills naturally>",
+  "skills": ["skill1", "skill2", ...]
+}}
+
+Rules:
+- Add the missing skills into the skills list.
+- Rewrite the summary to weave in references to the missing skills/concepts naturally.
+- Keep other skills intact.
+- Return ONLY valid JSON, no markdown."""
+
+        result = await ai_service._call_gemini(prompt, expect_json=True)
+        if not result or "summary" not in result:
+            raise HTTPException(status_code=500, detail="Gemini failed to optimize resume.")
+            
+        # Update database fields
+        resume.summary = result.get("summary", resume.summary)
+        resume.parsed_skills = json.dumps(result.get("skills", current_skills))
+        resume.updated_at = datetime.utcnow()
+        resume.version_number += 1
+        
+        # Recalculate score
+        optimized_text = f"{resume.title or ''} {resume.summary} " + " ".join(result.get("skills", []))
+        new_analysis = await ai_service.get_ats_score(optimized_text, resume.title or "Software Engineer")
+        resume.ats_score = new_analysis.get("score", resume.ats_score)
+        resume.ats_last_checked = datetime.utcnow()
+        
+        db.commit()
+        db.refresh(resume)
+        
+        return {
+            "status": "success",
+            "message": "Resume optimized successfully!",
+            "ats_score": resume.ats_score,
+            "skills": result.get("skills", []),
+            "summary": result.get("summary", "")
+        }
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Optimization failed: {str(e)}")
 
 
 @router.post("/generate-content")
@@ -890,3 +1004,112 @@ Rules:
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=500, detail=f"Resume synthesis failed: {str(e)}")
+
+
+class RewriteBulletRequest(BaseModel):
+    bullet_text: str
+    role: Optional[str] = "Professional"
+
+@router.post("/rewrite-bullet")
+async def rewrite_bullet(request: RewriteBulletRequest):
+    """Rewrite a resume bullet point using AI."""
+    from app.services.ai_service import rewrite_bullet_point
+    suggestions = await rewrite_bullet_point(request.bullet_text, request.role)
+    return {"suggestions": suggestions, "status": "success"}
+
+
+class ParseLinkedinTextRequest(BaseModel):
+    profile_text: str
+    title: Optional[str] = "LinkedIn Import"
+    template: Optional[str] = "modern"
+
+@router.post("/parse-linkedin-text")
+async def parse_linkedin_text(
+    request: ParseLinkedinTextRequest,
+    current_user_id: int = Depends(security_service.get_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """Parse raw pasted LinkedIn profile text using AI into a structured resume."""
+    from app.services.ai_service import _call_ai
+    
+    prompt = f"""You are an expert resume parsing AI.
+Analyze this raw pasted LinkedIn profile text and extract structured resume data.
+
+PROFILE TEXT:
+{request.profile_text[:8000]}
+
+Return a JSON object with exactly these fields:
+{{
+  "professional_summary": "<compelling professional summary based on profile>",
+  "skills": ["skill1", "skill2", ...],
+  "experience": [
+    {{
+      "company": "...",
+      "position": "...",
+      "start_date": "...",
+      "end_date": "...",
+      "description": "..."
+    }}
+  ],
+  "education": [
+    {{
+      "school": "...",
+      "degree": "...",
+      "field_of_study": "...",
+      "start_date": "...",
+      "end_date": "..."
+    }}
+  ],
+  "projects": [
+    {{
+      "title": "...",
+      "description": "...",
+      "link": ""
+    }}
+  ]
+}}
+
+Rules:
+- Capture all work experience, roles, dates, and descriptions.
+- Extract a clean list of technical and soft skills.
+- Return ONLY valid JSON, no markdown formatting."""
+
+    try:
+        result = await _call_ai(prompt, expect_json=True)
+        
+        # Mark previous resumes as not current
+        db.query(Resume).filter(
+            Resume.user_id == current_user_id,
+            Resume.is_current == True
+        ).update({Resume.is_current: False})
+        
+        # Create resume record
+        resume = Resume(
+            user_id=current_user_id,
+            original_filename=f"{request.title}_Resume",
+            created_from="linkedin_import",
+            template_id=request.template,
+            title=request.title,
+            summary=result.get("professional_summary", ""),
+            parsed_skills=json.dumps(result.get("skills", [])),
+            parsed_education=json.dumps(result.get("education", [])),
+            parsed_experience=json.dumps(result.get("experience", [])),
+            parsed_projects=json.dumps(result.get("projects", [])),
+            parsed_certifications=json.dumps([]),
+            is_current=True,
+            version_number=1
+        )
+        
+        db.add(resume)
+        db.commit()
+        db.refresh(resume)
+        
+        return {
+            "status": "success",
+            "resume_id": resume.id,
+            "message": "LinkedIn profile text parsed and imported successfully!"
+        }
+        
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Failed to parse LinkedIn text: {str(e)}")

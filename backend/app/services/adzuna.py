@@ -28,7 +28,7 @@ async def fetch_india_jobs(keyword: str = "Developer", location: str = "India"):
             logger.warning(f"Error parsing cached Adzuna JSON: {e}")
 
     app_id = os.getenv("ADZUNA_APP_ID")
-    app_key = os.getenv("ADZUNA_API_KEY")
+    app_key = os.getenv("ADZUNA_API_KEY") or os.getenv("ADZUNA_APP_KEY")
     
     if not app_id or not app_key or app_id == "your-adzuna-app-id":
         # Fallback for demo purposes if keys are missing

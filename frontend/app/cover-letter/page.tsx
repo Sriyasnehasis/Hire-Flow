@@ -68,6 +68,38 @@ export default function CoverLetterPage() {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleDownload = async () => {
+    if (!generatedLetter) return;
+    try {
+      const res = await fetch(`${apiBase}/cover-letter/download`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          full_name: formData.full_name,
+          cover_letter: generatedLetter,
+        }),
+      });
+
+      if (!res.ok) throw new Error("Download failed");
+      
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${formData.full_name.replace(/\s+/g, "_")}_Cover_Letter.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error(err);
+      alert("Failed to download cover letter PDF.");
+    }
+  };
+
   return (
     <DashboardLayout title="Letter Lab">
       <div className="space-y-8">
@@ -200,7 +232,11 @@ export default function CoverLetterPage() {
                     >
                       {copied ? <Check size={18} className="text-emerald-600" /> : <Copy size={18} />}
                     </button>
-                    <button className="p-2 hover:bg-slate-200 rounded-lg text-slate-600 transition-colors">
+                    <button 
+                      onClick={handleDownload}
+                      className="p-2 hover:bg-slate-200 rounded-lg text-slate-600 transition-colors"
+                      title="Download as PDF"
+                    >
                       <Download size={18} />
                     </button>
                   </div>

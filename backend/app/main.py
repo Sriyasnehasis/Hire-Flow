@@ -7,6 +7,7 @@ from app.api import jobs, auth, resume, applications, interviews, hr_contacts, u
 from sqlalchemy import inspect
 
 # This line automatically creates tables in PostgreSQL
+# Triggering uvicorn reload to fetch updated environment variables for Adzuna API, longer token expiry, and self-healing resume fallback
 Base.metadata.create_all(bind=engine)
 
 # Force SQLAlchemy to reflect the actual database schema
@@ -22,8 +23,8 @@ except Exception as e:
     print(f"[STARTUP] Warning: Could not inspect tables: {e}")
 
 app = FastAPI(
-    title="HireFlow API",
-    description="HireFlow — AI-powered career platform",
+    title="CareerZene API",
+    description="CareerZene — AI-powered career platform",
     version="1.0.0"
 )
 
@@ -49,6 +50,12 @@ app.include_router(hr_contacts.router, prefix=API_PREFIX)
 app.include_router(github.router, prefix=API_PREFIX)
 app.include_router(ats.router, prefix=API_PREFIX)
 app.include_router(cover_letter.router, prefix=API_PREFIX)
+
+@app.get("/health")
+@app.get("/api/v1/health")
+def health_check():
+    return {"status": "ok"}
+
 
 @app.get("/")
 def read_root():

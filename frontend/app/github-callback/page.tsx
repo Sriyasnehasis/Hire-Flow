@@ -60,7 +60,7 @@ function GitHubCallbackContent() {
       } catch (err) {
         console.error("GitHub callback exchange failed", err);
         setStatus("error");
-        setMessage("Connection timeout while contacting HireFlow API gateway.");
+        setMessage("Connection timeout while contacting CareerZene API gateway.");
       }
     };
 

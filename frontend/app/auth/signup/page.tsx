@@ -4,8 +4,17 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { Mail, Lock, ArrowRight, User, ShieldCheck } from "lucide-react";
+import { 
+  IconMail, 
+  IconLock, 
+  IconArrowRight, 
+  IconUser, 
+  IconShieldCheck,
+  IconBrandGoogle,
+  IconBrandGithub
+} from "@tabler/icons-react";
 import { SiteLogo } from "@/components/SiteLogo";
+import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -19,6 +28,11 @@ export default function SignupPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (formData.password !== formData.confirm) {
+      alert("Passwords do not match");
+      return;
+    }
+
     setLoading(true);
     
     const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -32,110 +46,178 @@ export default function SignupPage() {
           email: formData.email,
           password: formData.password,
           full_name: formData.full_name,
-          phone: "" // Optional in backend
+          phone: ""
         })
       });
 
       if (res.ok) {
         const data = await res.json();
         localStorage.setItem("token", data.access_token);
-        localStorage.setItem("user", JSON.stringify({ 
-          full_name: formData.full_name,
-          email: formData.email 
-        }));
-        router.push("/dashboard");
+        
+        // Retrieve full user profile
+        try {
+          const userRes = await fetch(`${apiBase}/users/me`, {
+            headers: { Authorization: `Bearer ${data.access_token}` },
+          });
+          if (userRes.ok) {
+            const userData = await userRes.json();
+            localStorage.setItem("user", JSON.stringify(userData));
+          } else {
+            localStorage.setItem("user", JSON.stringify({ 
+              full_name: formData.full_name,
+              email: formData.email 
+            }));
+          }
+        } catch {
+          localStorage.setItem("user", JSON.stringify({ 
+            full_name: formData.full_name,
+            email: formData.email 
+          }));
+        }
+
+        router.push("/auth/onboarding");
       } else {
         const errData = await res.json();
-        alert(errData.detail || "Signup failed");
+        // Parse validation errors from Pydantic
+        let errMsg = "Signup failed";
+        if (typeof errData.detail === "string") {
+          errMsg = errData.detail;
+        } else if (Array.isArray(errData.detail)) {
+          errMsg = errData.detail.map((err: any) => err.msg).join("\n");
+        }
+        alert(errMsg);
       }
     } catch (err) {
       console.error(err);
-      alert("Network error. Is the backend running?");
+      alert("Network error. Verify if the backend server is running.");
     } finally {
       setLoading(false);
     }
   };
 
+  const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+  const apiBase = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawApiUrl}/api/v1`;
+
   return (
-    <div className="min-h-screen bg-black flex items-center justify-center relative overflow-hidden px-4 font-sans selection:bg-cyan-500/30">
-      <div className="mesh-bg absolute inset-0 opacity-40" />
+    <div className="min-h-screen bg-bg flex items-center justify-center relative overflow-hidden px-4 font-sans text-text transition-colors duration-200">
       
-      {/* 🧬 Refined Minimalist Logo */}
-      <div className="absolute top-6 flex flex-col items-center z-20">
-        <SiteLogo className="w-12 h-12 animate-float" />
-        <span className="mt-2 text-[8px] font-black tracking-[0.6em] text-white/20 uppercase">Core Identity</span>
+      {/* 🧭 Top Bar containing logo and theme switcher */}
+      <div className="absolute top-6 left-6 right-6 flex items-center justify-between z-20 max-w-6xl mx-auto">
+        <Link href="/" className="group flex items-center gap-3">
+          <SiteLogo className="w-12 h-12" />
+          <img
+            src="/careerzene-name-light.svg?v=2"
+            alt="CareerZene"
+            className="h-7 w-auto block dark:hidden"
+            draggable={false}
+          />
+          <img
+            src="/careerzene-name-dark.svg?v=2"
+            alt="CareerZene"
+            className="h-7 w-auto hidden dark:block"
+            draggable={false}
+          />
+        </Link>
+        <ThemeSwitcher />
       </div>
 
+      {/* Dotted background texture */}
+      <div 
+        className="absolute inset-0 pointer-events-none opacity-[0.15] bg-[radial-gradient(var(--border)_1.5px,transparent_1.5px)] [background-size:24px_24px]" 
+      />
+
       <motion.div
-        initial={{ opacity: 0, y: 20 }}
+        initial={{ opacity: 0, y: 15 }}
         animate={{ opacity: 1, y: 0 }}
-        className="w-full max-w-[420px] bg-black/40 backdrop-blur-3xl p-8 lg:p-10 rounded-[2.5rem] border border-white/5 relative z-10 shadow-2xl"
+        transition={{ duration: 0.4 }}
+        className="w-full max-w-[400px] bg-bg-surface border border-border p-8 md:p-10 rounded-[2rem] relative z-10 shadow-sm mt-12"
       >
         <div className="text-center mb-8">
-          <h1 className="text-2xl font-black uppercase tracking-tighter text-white mb-1">Create Identity</h1>
-          <p className="text-[9px] font-black text-white/20 uppercase tracking-[0.4em]">New Career Node Initialization</p>
+          <h1 className="text-2xl font-semibold uppercase tracking-tight text-text mb-1 font-display">Create Identity</h1>
+          <p className="text-[10px] font-bold text-text-muted uppercase tracking-[0.2em]">New Career Node Initialization</p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div className="relative group">
-              <User className="absolute left-4 top-1/2 -translate-y-1/2 text-white/20 group-focus-within:text-cyan-400 transition-colors" size={16} />
-              <input
-                type="text"
-                placeholder="Full Name"
-                className="w-full bg-white/[0.03] border border-white/10 rounded-xl py-3 pl-11 pr-4 text-xs text-white placeholder:text-white/20 focus:outline-none focus:border-cyan-500/50 transition-all font-bold"
-                required
-                onChange={e => setFormData({...formData, full_name: e.target.value})}
-              />
-            </div>
-            <div className="relative group">
-              <Mail className="absolute left-4 top-1/2 -translate-y-1/2 text-white/20 group-focus-within:text-cyan-400 transition-colors" size={16} />
-              <input
-                type="email"
-                placeholder="Email"
-                className="w-full bg-white/[0.03] border border-white/10 rounded-xl py-3 pl-11 pr-4 text-xs text-white placeholder:text-white/20 focus:outline-none focus:border-cyan-500/50 transition-all font-bold"
-                required
-                onChange={e => setFormData({...formData, email: e.target.value})}
-              />
-            </div>
+          <div className="relative group">
+            <IconUser className="absolute left-4 top-1/2 -translate-y-1/2 text-text-muted group-focus-within:text-accent transition-colors" size={16} />
+            <input
+              type="text"
+              placeholder="Full Name"
+              className="w-full bg-bg-raised border border-border text-text placeholder:text-text-muted focus:border-accent/50 focus:outline-none transition-all rounded-xl py-3.5 pl-11 pr-4 text-xs font-bold"
+              required
+              onChange={e => setFormData({...formData, full_name: e.target.value})}
+            />
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
-            <div className="relative group">
-              <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-white/20 group-focus-within:text-cyan-400 transition-colors" size={16} />
-              <input
-                type="password"
-                placeholder="Password"
-                className="w-full bg-white/[0.03] border border-white/10 rounded-xl py-3 pl-11 pr-4 text-xs text-white placeholder:text-white/20 focus:outline-none focus:border-cyan-500/50 transition-all font-bold"
-                required
-                onChange={e => setFormData({...formData, password: e.target.value})}
-              />
-            </div>
-            <div className="relative group">
-              <ShieldCheck className="absolute left-4 top-1/2 -translate-y-1/2 text-white/20 group-focus-within:text-cyan-400 transition-colors" size={16} />
-              <input
-                type="password"
-                placeholder="Confirm"
-                className="w-full bg-white/[0.03] border border-white/10 rounded-xl py-3 pl-11 pr-4 text-xs text-white placeholder:text-white/20 focus:outline-none focus:border-cyan-500/50 transition-all font-bold"
-                required
-                onChange={e => setFormData({...formData, confirm: e.target.value})}
-              />
-            </div>
+          <div className="relative group">
+            <IconMail className="absolute left-4 top-1/2 -translate-y-1/2 text-text-muted group-focus-within:text-accent transition-colors" size={16} />
+            <input
+              type="email"
+              placeholder="Email"
+              className="w-full bg-bg-raised border border-border text-text placeholder:text-text-muted focus:border-accent/50 focus:outline-none transition-all rounded-xl py-3.5 pl-11 pr-4 text-xs font-bold"
+              required
+              onChange={e => setFormData({...formData, email: e.target.value})}
+            />
+          </div>
+
+          <div className="relative group">
+            <IconLock className="absolute left-4 top-1/2 -translate-y-1/2 text-text-muted group-focus-within:text-accent transition-colors" size={16} />
+            <input
+              type="password"
+              placeholder="Password (min 8 chars)"
+              className="w-full bg-bg-raised border border-border text-text placeholder:text-text-muted focus:border-accent/50 focus:outline-none transition-all rounded-xl py-3.5 pl-11 pr-4 text-xs font-bold"
+              required
+              onChange={e => setFormData({...formData, password: e.target.value})}
+            />
+          </div>
+
+          <div className="relative group">
+            <IconShieldCheck className="absolute left-4 top-1/2 -translate-y-1/2 text-text-muted group-focus-within:text-accent transition-colors" size={16} />
+            <input
+              type="password"
+              placeholder="Confirm Password"
+              className="w-full bg-bg-raised border border-border text-text placeholder:text-text-muted focus:border-accent/50 focus:outline-none transition-all rounded-xl py-3.5 pl-11 pr-4 text-xs font-bold"
+              required
+              onChange={e => setFormData({...formData, confirm: e.target.value})}
+            />
           </div>
 
           <button
             type="submit"
             disabled={loading}
-            className="w-full bg-[#00B8D4] text-white py-4 rounded-xl font-black text-xs uppercase tracking-[0.3em] flex items-center justify-center gap-3 hover:shadow-[0_15px_30px_rgba(0,184,212,0.3)] hover:scale-[1.02] active:scale-[0.98] transition-all relative overflow-hidden group mt-4"
+            className="w-full bg-accent hover:bg-accent-hover text-bg-surface py-3.5 rounded-xl font-bold text-xs uppercase tracking-[0.2em] flex items-center justify-center gap-2 hover:scale-[1.02] active:scale-[0.98] transition-all mt-4"
           >
             {loading ? "Initializing..." : "Launch Node"}
-            {!loading && <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform" />}
+            {!loading && <IconArrowRight size={16} />}
           </button>
         </form>
 
+        {/* 🔗 Social Login Divider & Buttons */}
+        <div className="relative my-6 flex items-center justify-center">
+          <div className="absolute inset-x-0 h-px bg-border" />
+          <span className="relative text-[9px] uppercase font-bold text-text-muted bg-bg-surface px-3 z-10">Or continue with</span>
+        </div>
+
+        <div className="flex gap-3">
+          <a
+            href={`${apiBase}/auth/google/login`}
+            className="flex-1 flex items-center justify-center gap-2 border border-border hover:bg-bg-raised text-text hover:border-accent/40 rounded-xl py-3.5 text-xs font-bold transition-all shadow-sm hover:scale-[1.02] active:scale-[0.98]"
+          >
+            <IconBrandGoogle size={16} className="text-accent" />
+            <span>Google</span>
+          </a>
+          <a
+            href={`${apiBase}/auth/github/login`}
+            className="flex-1 flex items-center justify-center gap-2 border border-border hover:bg-bg-raised text-text hover:border-accent/40 rounded-xl py-3.5 text-xs font-bold transition-all shadow-sm hover:scale-[1.02] active:scale-[0.98]"
+          >
+            <IconBrandGithub size={16} className="text-text-muted" />
+            <span>GitHub</span>
+          </a>
+        </div>
+
         <div className="mt-8 text-center">
-          <p className="text-[10px] font-bold text-white/30 tracking-tight">
-            Already registered? <Link href="/auth/login" className="text-white hover:text-cyan-400 font-black transition-colors">Log in here</Link>
+          <p className="text-[11px] font-bold text-text-muted">
+            Already registered? <Link href="/auth/login" className="text-accent hover:underline font-bold transition-all">Log in here</Link>
           </p>
         </div>
       </motion.div>

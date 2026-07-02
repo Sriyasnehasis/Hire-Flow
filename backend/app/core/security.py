@@ -76,10 +76,11 @@ class SecurityService:
                 algorithms=[settings.ALGORITHM]
             )
             return payload
-        except JWTError:
+        except JWTError as e:
+            print(f"JWT Verification Failed for token: {token[:15]}... Error: {str(e)}")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid authentication credentials"
+                detail=f"Invalid authentication credentials: {str(e)}"
             )
     
     @staticmethod

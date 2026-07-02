@@ -152,3 +152,43 @@ def generate_pdf_resume(resume) -> bytes:
     # Build PDF
     doc.build(story)
     return buffer.getvalue()
+
+
+def generate_pdf_cover_letter(full_name: str, body_text: str) -> bytes:
+    """Generate PDF cover letter using reportlab."""
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=letter, leftMargin=54, rightMargin=54, topMargin=54, bottomMargin=54)
+    styles = getSampleStyleSheet()
+    
+    title_style = ParagraphStyle(
+        'CoverLetterTitle',
+        parent=styles['Heading1'],
+        fontSize=22,
+        textColor=colors.HexColor("#1e3a8a"),
+        alignment=0, # Left aligned
+        spaceAfter=20
+    )
+    
+    body_style = ParagraphStyle(
+        'CoverLetterBody',
+        parent=styles['Normal'],
+        fontSize=10.5,
+        textColor=colors.HexColor("#334155"),
+        leading=15,
+        spaceAfter=12
+    )
+    
+    story = []
+    # Candidate Name
+    story.append(Paragraph(f"<b>{full_name}</b>", title_style))
+    story.append(Spacer(1, 10))
+    
+    # Body (split by newlines and add paragraphs)
+    paragraphs = body_text.split('\n')
+    for p in paragraphs:
+        p_clean = p.strip()
+        if p_clean:
+            story.append(Paragraph(p_clean, body_style))
+            
+    doc.build(story)
+    return buffer.getvalue()

@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from typing import List
+from typing import List, Optional
 from datetime import datetime
 from app.core.db import get_db
 from app.core.security import security_service
@@ -28,6 +28,7 @@ class JobApplicationResponse(BaseModel):
 class ApplicationRequest(BaseModel):
     job_listing_id: int
     resume_id: int = None  # Optional, uses current resume if not provided
+    status: Optional[str] = "applied"  # e.g., "applied" or "pending" (bookmarked)
 
 
 class ApplicationStatusUpdate(BaseModel):
@@ -42,7 +43,7 @@ async def apply_to_job(
     current_user_id: int = Depends(security_service.get_user_from_token),
     db: Session = Depends(get_db)
 ):
-    """Apply to a job by job_listing_id"""
+    """Apply or bookmark a job by job_listing_id"""
     # Check if job exists
     job = db.query(JobListing).filter(JobListing.id == payload.job_listing_id).first()
     if not job:
@@ -50,17 +51,56 @@ async def apply_to_job(
 
     # Check if user has resume
     user = db.query(User).filter(User.id == current_user_id).first()
-    if not user or not user.resume_text:
-        raise HTTPException(status_code=400, detail="Please upload your resume first")
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+        
+    if not user.resume_text:
+        # Self-healing fallback: sync raw_text or compiled text from current active Resume
+        from app.models.resume import Resume
+        from app.utils.resume_helpers import compile_resume_text
+        current_resume = db.query(Resume).filter(
+            Resume.user_id == current_user_id,
+            Resume.is_current == True
+        ).first()
+        if current_resume:
+            if not current_resume.raw_text:
+                current_resume.raw_text = compile_resume_text(current_resume)
+            user.resume_text = current_resume.raw_text
+            db.commit()
+        else:
+            raise HTTPException(status_code=400, detail="Please upload your resume first")
 
-    # Check if already applied
+    # Validate status parameter
+    target_status = payload.status or "applied"
+    try:
+        ApplicationStatus(target_status)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid status. Must be one of: {[s.value for s in ApplicationStatus]}"
+        )
+
+    # Check if already tracked
     existing = db.query(JobApplication).filter(
         JobApplication.user_id == current_user_id,
         JobApplication.job_listing_id == payload.job_listing_id
     ).first()
     
     if existing:
-        raise HTTPException(status_code=400, detail="You have already applied to this job")
+        # If it's already there but status is different, update the status
+        if existing.status != target_status:
+            existing.status = target_status
+            existing.last_updated = datetime.utcnow()
+            db.commit()
+            db.refresh(existing)
+            return {
+                "message": f"Job application status updated to {target_status}",
+                "application_id": existing.id,
+                "match_score": existing.ai_match_score,
+                "job_title": job.title,
+                "company": job.company
+            }
+        raise HTTPException(status_code=400, detail=f"You have already added this job as {target_status}")
 
     # Calculate match score
     try:
@@ -73,7 +113,7 @@ async def apply_to_job(
     application = JobApplication(
         user_id=current_user_id,
         job_listing_id=payload.job_listing_id,
-        status=ApplicationStatus.APPLIED.value,
+        status=target_status,
         ai_match_score=match_score,
         applied_at=datetime.utcnow()
     )

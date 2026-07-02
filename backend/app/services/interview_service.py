@@ -11,6 +11,7 @@ import uuid
 import random
 from collections import Counter
 from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
 class InterviewRole(str, Enum):
     JUNIOR_DEVELOPER = "Junior Developer"
@@ -434,6 +435,98 @@ class MockInterviewService:
             ],
         }
     
+    async def start_interview_dynamic(self, user_id: int, role: InterviewRole, db_session: Session) -> Dict:
+        """Start a live interview session with dynamically generated questions tailored to the user's resume and profile."""
+        from sqlalchemy.orm import Session
+        from app.models.user import User
+        from app.services.ai_service import _call_ai, GEMINI_AVAILABLE, GROQ_AVAILABLE, OPENROUTER_AVAILABLE
+        
+        session_id = str(uuid.uuid4())
+        selected_questions = []
+        
+        # 1. Fetch user profile context
+        user = db_session.query(User).filter(User.id == user_id).first()
+        profession = user.profession if user and user.profession else "General Professional"
+        experience_years = user.years_of_experience if user and user.years_of_experience is not None else 0.0
+        resume_text = user.resume_text if user and user.resume_text else ""
+        
+        # 2. Try to dynamically generate questions using AI if available
+        if GEMINI_AVAILABLE or GROQ_AVAILABLE or OPENROUTER_AVAILABLE:
+            prompt = f"""You are an elite corporate interviewer. Generate exactly 5 interview questions for a candidate.
+
+TARGET POSITION/ROLE: {role.value}
+INDUSTRY FIELD: {profession}
+YEARS OF EXPERIENCE: {experience_years} years
+"""
+            if resume_text:
+                # Include up to 15,000 characters of the candidate's resume
+                prompt += f"\nCANDIDATE RESUME SUMMARY:\n{resume_text[:15000]}\n"
+                
+            prompt += """
+Instructions:
+- The interview must consist of exactly 5 questions.
+- Mix technical, behavioral, and situational/scenario questions relevant to the target role and experience level.
+- If a resume is provided, customize at least 2 questions to target the specific projects, skills, or achievements mentioned in the resume (refer to specific details from their resume).
+- For each question, provide 5-8 expected keywords/key concepts that a strong answer should cover.
+- Format the response as a JSON object with a single "questions" key containing a list of objects with these exact fields:
+  {
+    "questions": [
+      {
+        "question_text": "...",
+        "difficulty": "easy|medium|hard",
+        "category": "technical|behavioral|scenario",
+        "expected_keywords": ["keyword1", "keyword2", ...]
+      },
+      ...
+    ]
+  }
+- Return ONLY valid JSON. Do not write any markdown blocks (like ```json) or explanation.
+"""
+            try:
+                result = await _call_ai(prompt, expect_json=True)
+                if isinstance(result, dict) and "questions" in result:
+                    raw_questions = result["questions"]
+                    if len(raw_questions) == 5:
+                        for q in raw_questions:
+                            selected_questions.append(
+                                InterviewQuestion(
+                                    id=str(uuid.uuid4()),
+                                    question_text=q.get("question_text", ""),
+                                    role=role.value,
+                                    difficulty=q.get("difficulty", "medium"),
+                                    category=q.get("category", "technical"),
+                                    expected_keywords=q.get("expected_keywords", [])
+                                )
+                            )
+            except Exception as e:
+                print(f"[AI QUESTION GEN ERROR] Dynamic questions failed: {e}. Falling back to default questions bank.")
+                
+        # 3. Fallback to predefined questions bank if AI failed or returned invalid format
+        if len(selected_questions) < 5:
+            questions = self.questions_bank.get(role, self.questions_bank[InterviewRole.JUNIOR_DEVELOPER])
+            # If bank doesn't have enough, reuse them or sample as many as we can
+            selected_questions = random.sample(questions, min(5, len(questions)))
+            
+        # 4. Initialize session
+        session = InterviewSession(
+            session_id=session_id,
+            user_id=user_id,
+            role=role,
+            started_at=datetime.utcnow(),
+            questions=selected_questions,
+            status="active"
+        )
+        
+        self.sessions[session_id] = session
+        
+        return {
+            "session_id": session_id,
+            "role": role.value,
+            "total_questions": len(selected_questions),
+            "first_question": selected_questions[0].question_text,
+            "message": f"Interview started! Answer {len(selected_questions)} questions dynamically tailored to your background. Voice controls ready."
+        }
+
     def start_interview(self, user_id: int, role: InterviewRole) -> Dict:
         """Start a live interview session with WebRTC support"""
         session_id = str(uuid.uuid4())
@@ -530,10 +623,10 @@ class MockInterviewService:
     
     async def _analyze_answer_realtime(self, question: InterviewQuestion, answer: str) -> Dict:
         """AI-powered real-time feedback generation using Gemini."""
-        from app.services.ai_service import GEMINI_AVAILABLE, _call_gemini, _rule_based_ats # Re-using call_gemini logic
+        from app.services.ai_service import GEMINI_AVAILABLE, GROQ_AVAILABLE, OPENROUTER_AVAILABLE, _call_ai, _rule_based_ats
         
         # Rule-based fallback if Gemini is NOT available
-        if not GEMINI_AVAILABLE:
+        if not (GEMINI_AVAILABLE or GROQ_AVAILABLE or OPENROUTER_AVAILABLE):
             return self._analyze_answer_rule_based(question, answer)
 
         prompt = f"""You are an elite tech interviewer at a top-tier firm (Google/OpenAI).
@@ -576,7 +669,7 @@ class MockInterviewService:
         - Return ONLY valid JSON."""
 
         try:
-            result = await _call_gemini(prompt, expect_json=True)
+            result = await _call_ai(prompt, expect_json=True)
             if result and "score_out_of_10" in result:
                 # Ensure missing_keywords field exists for compatibility
                 answer_lower = answer.lower()

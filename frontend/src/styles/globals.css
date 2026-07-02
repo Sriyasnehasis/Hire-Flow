@@ -3,52 +3,65 @@
 @tailwind utilities;
 
 :root {
-  /* Sage (Default Light) */
-  --bg: #F8F7F4;
-  --bg-surface: #FFFFFF;
-  --bg-raised: #F1F0ED;
-  --text: #1A1C1B;
-  --text-muted: #626A67;
-  --accent: #1A5C4B;
-  --accent-soft: #E8EFED;
-  --border: #E2E4E1;
-  --selection: rgba(26, 92, 75, 0.1);
+  /* Spec Backgrounds */
+  --bg-page: #F2EEE6;        /* warm oatmeal, page base */
+  --bg-surface: #FBF9F4;     /* cards, nav bar, raised panels */
+  --bg-surface-alt: #FFFFFF; /* feature cards floating on page */
+
+  /* Spec Text */
+  --text-primary: #1F2A24;   /* deep forest-charcoal, headlines/body */
+  --text-secondary: #5B6B61; /* muted forest-grey, subtext/captions */
+
+  /* Spec Accent */
+  --accent: #C2762E;         /* burnt clay — primary CTA, links, highlights */
+  --accent-hover: #A8631F;   /* darker clay for hover/active states */
+  --accent-soft: #EFD9BC;    /* tint for badges, hover backgrounds, focus rings */
+  --accent-2: #3F6B5B;       /* muted sage */
+
+  /* Spec Borders */
+  --border: #E2DACB;         /* hairline borders on cards/nav */
+
+  /* Spec Semantic */
+  --success: #3F6B5B;
+  --warning: #C2762E;
+
+  /* Tailwind Aliases */
+  --bg: var(--bg-page);
+  --bg-raised: var(--bg-surface-alt);
+  --text: var(--text-primary);
+  --text-muted: var(--text-secondary);
+  --selection: rgba(194, 118, 46, 0.15);
 }
 
-[data-theme='midnight'] {
-  --bg: #0F1110;
-  --bg-surface: #171918;
-  --bg-raised: #1E211F;
-  --text: #F1F3F2;
-  --text-muted: #949A97;
-  --accent: #4CAF88;
-  --accent-soft: #1D2E27;
-  --border: #2A2E2C;
-  --selection: rgba(76, 175, 136, 0.2);
-}
+.dark {
+  /* Spec Backgrounds */
+  --bg-page: #14110F;        /* charcoal, page base */
+  --bg-surface: #221C18;     /* cards, nav bar, raised panels */
+  --bg-surface-alt: #2A231D; /* feature cards floating on page */
 
-[data-theme='ember'] {
-  --bg: #FBF6EE;
-  --bg-surface: #FFFFFF;
-  --bg-raised: #F5EFE4;
-  --text: #2D1A12;
-  --text-muted: #7A665D;
-  --accent: #C25A1A;
-  --accent-soft: #F9EBDD;
-  --border: #EDE0D4;
-  --selection: rgba(194, 90, 26, 0.1);
-}
+  /* Spec Text */
+  --text-primary: #F5EFE6;   /* warm off-white, headlines/body */
+  --text-secondary: #A89D8E; /* muted warm grey, subtext/captions */
 
-[data-theme='blueprint'] {
-  --bg: #F4F6F8;
-  --bg-surface: #FFFFFF;
-  --bg-raised: #EBEEF2;
-  --text: #1A2433;
-  --text-muted: #616F82;
-  --accent: #2856A0;
-  --accent-soft: #E9F0F8;
-  --border: #DFE4EA;
-  --selection: rgba(40, 86, 160, 0.1);
+  /* Spec Accent */
+  --accent: #E8A23D;         /* warm amber — primary CTA, links, highlights */
+  --accent-hover: #C97B3D;   /* bronze for hover/active states */
+  --accent-soft: #3A312A;    /* tint for badges, hover backgrounds, focus rings */
+  --accent-2: #C97B3D;       /* bronze, used sparingly */
+
+  /* Spec Borders */
+  --border: #3A312A;         /* hairline borders on cards/nav */
+
+  /* Spec Semantic */
+  --success: #5FD9A4;
+  --warning: #E8A23D;
+
+  /* Tailwind Aliases */
+  --bg: var(--bg-page);
+  --bg-raised: var(--bg-surface-alt);
+  --text: var(--text-primary);
+  --text-muted: var(--text-secondary);
+  --selection: rgba(232, 162, 61, 0.15);
 }
 
 @layer base {
@@ -126,3 +139,44 @@
 .font-body { font-family: var(--font-dm-sans), system-ui, sans-serif; }
 .font-serif-italic { font-family: var(--font-lora), serif; font-style: italic; }
 .font-mono { font-family: var(--font-jetbrains-mono), monospace; }
+
+/* Custom animations for AI Optimized elements */
+@keyframes skill-glow {
+  0%, 100% {
+    box-shadow: 0 0 4px rgba(194, 118, 46, 0.2), inset 0 0 4px rgba(194, 118, 46, 0.1);
+    border-color: rgba(194, 118, 46, 0.4);
+  }
+  50% {
+    box-shadow: 0 0 12px rgba(194, 118, 46, 0.6), inset 0 0 8px rgba(194, 118, 46, 0.2);
+    border-color: rgba(194, 118, 46, 0.9);
+  }
+}
+
+@keyframes text-sparkle {
+  0%, 100% {
+    opacity: 0.8;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+}
+
+.skill-highlight-new {
+  animation: skill-glow 2.5s infinite ease-in-out;
+  background-color: var(--accent-soft);
+  border-color: var(--accent);
+  border-width: 1px;
+  color: var(--text-primary);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.sparkle-icon {
+  animation: text-sparkle 1.5s infinite ease-in-out;
+  color: var(--accent);
+}
+

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
+import { useAuth } from "@/hooks/useAuth";
 import {
   Search,
   MapPin,
@@ -33,15 +34,31 @@ interface Job {
 }
 
 export default function JobsPage() {
+  const { token } = useAuth() as any;
   const [jobs, setJobs] = useState<Job[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("Software Developer");
   const [searchLocation, setSearchLocation] = useState("India");
   const [savedJobs, setSavedJobs] = useState<string[]>([]);
 
-  useEffect(() => {
-    fetchJobs();
-  }, []);
+  const fetchApplications = async () => {
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_URL}/applications`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        // Set bookmarked job IDs (only pending status represents saved wishlist jobs)
+        const pendingIds = data
+          .filter((app: any) => app.status === "pending")
+          .map((app: any) => String(app.job_id));
+        setSavedJobs(pendingIds);
+      }
+    } catch (e) {
+      console.error("Error loading bookmarks:", e);
+    }
+  };
 
   const fetchJobs = async (query?: string, location?: string) => {
     setLoading(true);
@@ -90,21 +107,116 @@ export default function JobsPage() {
           return;
         }
       }
-    } catch (e) {}
+    } catch (e) {
+      console.error("Failed to fetch jobs:", e);
+    }
 
     // Final fallback
     setJobs([]);
     setLoading(false);
   };
 
+  useEffect(() => {
+    fetchJobs();
+    fetchApplications();
+  }, [token]);
+
   const handleSearch = () => {
     fetchJobs(searchQuery, searchLocation);
   };
 
-  const toggleSave = (id: string) => {
-    setSavedJobs((prev) =>
-      prev.includes(id) ? prev.filter((j) => j !== id) : [...prev, id],
-    );
+  const toggleSave = async (jobId: string) => {
+    if (!token) {
+      alert("Please log in to save jobs.");
+      return;
+    }
+    const isBookmarked = savedJobs.includes(jobId);
+    const targetStatus = isBookmarked ? "withdrawn" : "pending";
+    
+    try {
+      const res = await fetch(`${API_URL}/applications/apply`, {
+        method: "POST",
+        headers: { 
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          job_listing_id: Number(jobId),
+          status: targetStatus
+        })
+      });
+      if (res.ok) {
+        setSavedJobs((prev) =>
+          isBookmarked ? prev.filter((j) => j !== jobId) : [...prev, jobId],
+        );
+      } else {
+        const errData = await res.json();
+        let errMsg = "Failed to update bookmark status.";
+        if (typeof errData.detail === "string") {
+          errMsg = errData.detail;
+        } else if (Array.isArray(errData.detail)) {
+          errMsg = errData.detail.map((err: any) => err.msg).join("\n");
+        } else if (errData.detail && typeof errData.detail === "object") {
+          errMsg = JSON.stringify(errData.detail);
+        }
+
+        if (errMsg.toLowerCase().includes("resume")) {
+          alert("Please upload your resume in the Dashboard or Skills section before saving/applying to jobs!");
+        } else {
+          alert(errMsg);
+        }
+      }
+    } catch (err) {
+      console.error("Error toggling bookmark:", err);
+    }
+  };
+
+  const handleApply = async (jobId: string, jobUrl?: string) => {
+    if (!token) {
+      alert("Please log in to apply for jobs.");
+      return;
+    }
+    
+    try {
+      const res = await fetch(`${API_URL}/applications/apply`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          job_listing_id: Number(jobId),
+          status: "applied"
+        })
+      });
+      
+      if (res.ok) {
+        alert("Application tracked in your pipeline! Opening job listing...");
+      } else {
+        const errData = await res.json();
+        let errMsg = "Failed to track application.";
+        if (typeof errData.detail === "string") {
+          errMsg = errData.detail;
+        } else if (Array.isArray(errData.detail)) {
+          errMsg = errData.detail.map((err: any) => err.msg).join("\n");
+        } else if (errData.detail && typeof errData.detail === "object") {
+          errMsg = JSON.stringify(errData.detail);
+        }
+
+        if (errMsg.toLowerCase().includes("resume")) {
+          alert("Please upload your resume in the Dashboard or Skills section before saving/applying to jobs!");
+          return;
+        } else {
+          alert(errMsg);
+        }
+      }
+    } catch (err) {
+      console.error("Error tracking application:", err);
+    }
+    
+    if (jobUrl && jobUrl !== "#") {
+      window.open(jobUrl, "_blank", "noopener,noreferrer");
+    }
   };
 
   return (
@@ -226,20 +338,12 @@ export default function JobsPage() {
                   </div>
                   <div className="flex items-center gap-3 flex-shrink-0">
                     <span className="text-xs text-slate-500">{job.posted}</span>
-                    {job.url && job.url !== "#" ? (
-                      <a
-                        href={job.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="btn-gradient !rounded-xl !px-5 !py-3 text-sm whitespace-nowrap"
-                      >
-                        Apply <ExternalLink size={14} />
-                      </a>
-                    ) : (
-                      <button className="btn-gradient !rounded-xl !px-5 !py-3 text-sm whitespace-nowrap">
-                        Apply <ArrowUpRight size={14} />
-                      </button>
-                    )}
+                    <button
+                      onClick={() => handleApply(job.id, job.url)}
+                      className="btn-gradient !rounded-xl !px-5 !py-3 text-sm whitespace-nowrap flex items-center gap-1.5"
+                    >
+                      Apply {job.url && job.url !== "#" ? <ExternalLink size={14} /> : <ArrowUpRight size={14} />}
+                    </button>
                     <button
                       onClick={() => toggleSave(job.id)}
                       className={`p-3 rounded-xl transition-all border ${

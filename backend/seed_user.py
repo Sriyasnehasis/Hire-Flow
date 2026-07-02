@@ -11,7 +11,7 @@ def seed_dev_user():
             print("Creating development user (ID: 1)...")
             user = User(
                 id=1,
-                email="test@hireflow.ai",
+                email="test@careerzene.ai",
                 full_name="Candidate",
                 password_hash=security_service.hash_password("admin123"),
                 is_active=True,

@@ -1,81 +1,204 @@
 """
-AI Service — powered by Google Gemini API.
+CareerZene AI Service — Multi-Provider AI Engine
 
-All AI features (ATS scoring, resume writing, cover letters, skill gap analysis)
-route through gemini-flash-latest for fast, production-quality responses.
-Falls back to rule-based logic if the API key is missing.
+Provider chain (all FREE, no credit card needed):
+  1. Google Gemini (primary)      — gemini-2.5-flash-lite, ~1500 req/day
+  2. Groq (secondary)             — llama-4-scout-17b, 14,400 req/day, sub-100ms
+  3. OpenRouter (tertiary)        — free models (google/gemma-3-27b-it:free etc.)
+  4. Rule-based fallback          — always works, no API needed
+
+All AI features (ATS scoring, resume writing, cover letters, skill gap,
+interview feedback) route through this unified _call_ai() function.
 """
 
 import os
 import re
 import json
 import logging
+import asyncio
 
 logger = logging.getLogger(__name__)
 
-# ─── Gemini Setup ────────────────────────────────────────────────────────────
+# ─── 1. Gemini Setup ──────────────────────────────────────────────────────────
 _GEMINI_MODELS = [
-    "gemini-flash-latest",     # Primary (usually 1.5 Flash or newer)
-    "gemini-2.5-flash",        # Fallback 1 (newer Flash)
-    "gemini-1.5-flash",        # Fallback 2 (stable 1.5 Flash)
-    "gemini-2.0-flash",        # Fallback 3 (2.0 Flash)
-    "gemini-2.0-flash-lite",   # Fallback 4 (lightweight)
-    "gemini-1.5-pro",          # Fallback 5 (Pro model)
+    "gemini-2.5-flash-lite",   # Primary: best daily quota on free tier
+    "gemini-2.5-flash",        # Fallback: stronger reasoning
+    "gemini-1.5-flash",        # Stable older model
 ]
 
+GEMINI_AVAILABLE = False
 try:
     import google.generativeai as genai
-
-    _api_key = os.getenv("GEMINI_API_KEY", "")
-    if _api_key:
-        genai.configure(api_key=_api_key)
+    _gemini_key = os.getenv("GEMINI_API_KEY", "")
+    if _gemini_key:
+        genai.configure(api_key=_gemini_key)
         GEMINI_AVAILABLE = True
-        logger.info("✅ Gemini API configured successfully")
+        logger.info("✅ Gemini API configured")
     else:
-        GEMINI_AVAILABLE = False
-        logger.warning("⚠️  GEMINI_API_KEY not set — using rule-based fallback")
+        logger.warning("⚠️  GEMINI_API_KEY not set")
 except ImportError:
-    GEMINI_AVAILABLE = False
-    logger.warning("⚠️  google-generativeai not installed — using rule-based fallback")
+    logger.warning("⚠️  google-generativeai not installed")
+
+# ─── 2. Groq Setup ────────────────────────────────────────────────────────────
+# Sign up FREE at https://console.groq.com — no credit card needed
+# Free limits: llama-4-scout → 1000 RPD | llama-3.1-8b → 14,400 RPD
+_GROQ_MODELS = [
+    "llama-4-scout-17b-16e-instruct",  # Best quality on free tier
+    "llama-3.3-70b-versatile",          # Strong reasoning, 1000 RPD
+    "llama-3.1-8b-instant",             # Fastest, 14,400 RPD
+]
+
+GROQ_AVAILABLE = False
+_groq_client = None
+try:
+    from groq import Groq
+    _groq_key = os.getenv("GROQ_API_KEY", "")
+    if _groq_key:
+        _groq_client = Groq(api_key=_groq_key)
+        GROQ_AVAILABLE = True
+        logger.info("✅ Groq API configured")
+    else:
+        logger.warning("⚠️  GROQ_API_KEY not set — Groq fallback disabled")
+except ImportError:
+    logger.warning("⚠️  groq package not installed. Run: pip install groq")
+except TypeError as e:
+    logger.warning(f"⚠️  Groq client failed to initialize (httpx version conflict): {e}. Groq fallback disabled.")
+
+# ─── 3. OpenRouter Setup ──────────────────────────────────────────────────────
+# Sign up FREE at https://openrouter.ai — free models available (no credit card)
+# Free models: google/gemma-3-27b-it:free, mistralai/mistral-7b-instruct:free
+_OPENROUTER_MODELS = [
+    "google/gemma-3-27b-it:free",          # Google Gemma 3 27B — completely free
+    "mistralai/mistral-7b-instruct:free",   # Mistral 7B — completely free
+    "meta-llama/llama-3.2-3b-instruct:free", # Llama 3.2 3B — free
+]
+OPENROUTER_AVAILABLE = False
+_openrouter_key = os.getenv("OPENROUTER_API_KEY", "")
+if _openrouter_key:
+    OPENROUTER_AVAILABLE = True
+    logger.info("✅ OpenRouter API configured")
+else:
+    logger.warning("⚠️  OPENROUTER_API_KEY not set — OpenRouter fallback disabled")
+
+
+# ─── Internal Helpers ─────────────────────────────────────────────────────────
+
+def _clean_json_response(text: str) -> dict:
+    """Strip markdown fences and parse JSON from AI response."""
+    text = text.strip()
+    text = re.sub(r"^```(?:json)?\s*", "", text)
+    text = re.sub(r"\s*```$", "", text)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        logger.error(f"Non-JSON AI response: {text[:300]}")
+        return {}
 
 
 async def _call_gemini(prompt: str, expect_json: bool = True) -> dict | str:
-    """Call Gemini with model fallback rate-limiting protection."""
-    import asyncio
-
+    """Try each Gemini model in sequence."""
     last_error = None
     for model_name in _GEMINI_MODELS:
         try:
-            logger.info(f"Attempting to call Gemini with model: {model_name}")
             model = genai.GenerativeModel(model_name)
-            
             loop = asyncio.get_event_loop()
             response = await loop.run_in_executor(
-                None,
-                lambda: model.generate_content(prompt),
+                None, lambda m=model: m.generate_content(prompt)
             )
             text = response.text.strip()
-            logger.info(f"✅ Successfully completed Gemini request using model: {model_name}")
-            
-            if not expect_json:
-                return text
-
-            # Strip markdown code fences if present
-            text = re.sub(r"^```(?:json)?\s*", "", text)
-            text = re.sub(r"\s*```$", "", text)
-
-            try:
-                return json.loads(text)
-            except json.JSONDecodeError:
-                logger.error(f"Gemini returned non-JSON with model {model_name}: {text[:200]}")
-                return {}
+            logger.info(f"✅ Gemini success: {model_name}")
+            return _clean_json_response(text) if expect_json else text
         except Exception as e:
             last_error = e
-            logger.warning(f"⚠️  Gemini call failed with model {model_name}: {e}. Retrying with next fallback model...")
+            logger.warning(f"⚠️  Gemini {model_name} failed: {e}")
+    raise last_error or Exception("All Gemini models failed")
 
-    # If all models fail, raise the last exception
-    logger.error("❌ All Gemini models in the fallback chain have failed.")
-    raise last_error or Exception("All Gemini models failed.")
+
+async def _call_groq(prompt: str, expect_json: bool = True) -> dict | str:
+    """Try each Groq model in sequence (OpenAI-compatible)."""
+    last_error = None
+    for model_name in _GROQ_MODELS:
+        try:
+            loop = asyncio.get_event_loop()
+            completion = await loop.run_in_executor(
+                None,
+                lambda m=model_name: _groq_client.chat.completions.create(
+                    model=m,
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=0.3,
+                    max_tokens=2048,
+                )
+            )
+            text = completion.choices[0].message.content.strip()
+            logger.info(f"✅ Groq success: {model_name}")
+            return _clean_json_response(text) if expect_json else text
+        except Exception as e:
+            last_error = e
+            logger.warning(f"⚠️  Groq {model_name} failed: {e}")
+    raise last_error or Exception("All Groq models failed")
+
+
+async def _call_openrouter(prompt: str, expect_json: bool = True) -> dict | str:
+    """Try OpenRouter free models (OpenAI-compatible API)."""
+    import httpx
+    last_error = None
+    for model_name in _OPENROUTER_MODELS:
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.post(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {_openrouter_key}",
+                        "HTTP-Referer": "https://careerzene.com",
+                        "X-Title": "CareerZene",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": model_name,
+                        "messages": [{"role": "user", "content": prompt}],
+                        "temperature": 0.3,
+                        "max_tokens": 2048,
+                    }
+                )
+                response.raise_for_status()
+                text = response.json()["choices"][0]["message"]["content"].strip()
+                logger.info(f"✅ OpenRouter success: {model_name}")
+                return _clean_json_response(text) if expect_json else text
+        except Exception as e:
+            last_error = e
+            logger.warning(f"⚠️  OpenRouter {model_name} failed: {e}")
+    raise last_error or Exception("All OpenRouter models failed")
+
+
+async def _call_ai(prompt: str, expect_json: bool = True) -> dict | str:
+    """
+    Unified AI caller — tries providers in order:
+    Gemini → Groq → OpenRouter → raises Exception
+
+    Usage: result = await _call_ai(prompt, expect_json=True)
+    """
+    # 1. Try Gemini (primary)
+    if GEMINI_AVAILABLE:
+        try:
+            return await _call_gemini(prompt, expect_json)
+        except Exception as e:
+            logger.warning(f"🔄 Gemini exhausted, switching to Groq: {e}")
+
+    # 2. Try Groq (secondary — fastest, 14400 req/day free)
+    if GROQ_AVAILABLE:
+        try:
+            return await _call_groq(prompt, expect_json)
+        except Exception as e:
+            logger.warning(f"🔄 Groq exhausted, switching to OpenRouter: {e}")
+
+    # 3. Try OpenRouter (tertiary — free models)
+    if OPENROUTER_AVAILABLE:
+        try:
+            return await _call_openrouter(prompt, expect_json)
+        except Exception as e:
+            logger.warning(f"🔄 OpenRouter failed: {e}")
+
+    raise Exception("All AI providers exhausted. Check API keys.")
 
 
 # ─── ATS Scorer ──────────────────────────────────────────────────────────────
@@ -123,7 +246,7 @@ def _rule_based_ats(resume_text: str, job_description: str) -> dict:
 
 async def get_ats_score(resume_text: str, job_description: str) -> dict:
     """Score resume against job description using Gemini AI."""
-    if not GEMINI_AVAILABLE:
+    if not (GEMINI_AVAILABLE or GROQ_AVAILABLE or OPENROUTER_AVAILABLE):
         return _rule_based_ats(resume_text or "", job_description or "")
 
     prompt = f"""You are an expert ATS (Applicant Tracking System) analyzer.
@@ -161,7 +284,7 @@ Rules:
 Return ONLY valid JSON, no markdown."""
 
     try:
-        result = await _call_gemini(prompt, expect_json=True)
+        result = await _call_ai(prompt, expect_json=True)
         if result and "score" in result:
             result["score"] = max(0, min(100, int(result.get("score", 50))))
             return result
@@ -183,7 +306,7 @@ async def generate_resume_content(
     template_style: str = "professional",
 ) -> dict:
     """Generate a complete resume using Gemini AI."""
-    if not GEMINI_AVAILABLE:
+    if not (GEMINI_AVAILABLE or GROQ_AVAILABLE or OPENROUTER_AVAILABLE):
         return {"error": "Gemini API not configured. Set GEMINI_API_KEY in .env"}
 
     exp_text = "\n".join(
@@ -233,7 +356,7 @@ Rules:
 - Return ONLY valid JSON"""
 
     try:
-        return await _call_gemini(prompt, expect_json=True)
+        return await _call_ai(prompt, expect_json=True)
     except Exception as e:
         logger.error(f"Resume generation error: {e}")
         return {"error": str(e)}
@@ -251,7 +374,7 @@ async def generate_cover_letter(
     tone: str = "professional",
 ) -> str:
     """Generate a personalized cover letter using Gemini AI."""
-    if not GEMINI_AVAILABLE:
+    if not (GEMINI_AVAILABLE or GROQ_AVAILABLE or OPENROUTER_AVAILABLE):
         return f"""Dear Hiring Manager,
 
 I am writing to express my strong interest in the {job_title} position at {company_name}. With my background in {profession} and expertise in {', '.join((skills or [])[:5])}, I am confident in my ability to make a meaningful contribution to your team.
@@ -284,7 +407,7 @@ Requirements:
 - Return ONLY the letter text, no subject line or metadata"""
 
     try:
-        return await _call_gemini(prompt, expect_json=False)
+        return await _call_ai(prompt, expect_json=False)
     except Exception as e:
         logger.error(f"Cover letter error: {e}")
         return f"Error generating cover letter: {e}"
@@ -298,7 +421,7 @@ async def analyze_skill_gap(
     experience_years: float = 0,
 ) -> dict:
     """Analyze skill gaps for a target role using Gemini AI."""
-    if not GEMINI_AVAILABLE:
+    if not (GEMINI_AVAILABLE or GROQ_AVAILABLE or OPENROUTER_AVAILABLE):
         return {
             "missing_critical": ["Communication", "Problem Solving"],
             "missing_nice_to_have": ["Cloud Experience"],
@@ -336,7 +459,7 @@ Return JSON:
 Return ONLY valid JSON."""
 
     try:
-        return await _call_gemini(prompt, expect_json=True)
+        return await _call_ai(prompt, expect_json=True)
     except Exception as e:
         logger.error(f"Skill gap error: {e}")
         return {"error": str(e)}
@@ -352,7 +475,7 @@ async def generate_linkedin_summary(
     achievements: str = "",
 ) -> str:
     """Generate an optimized LinkedIn About section."""
-    if not GEMINI_AVAILABLE:
+    if not (GEMINI_AVAILABLE or GROQ_AVAILABLE or OPENROUTER_AVAILABLE):
         return f"{full_name} is a {profession} with {experience_years} years of experience specializing in {', '.join((skills or [])[:5])}."
 
     prompt = f"""Write an optimized LinkedIn About section for:
@@ -372,7 +495,7 @@ Requirements:
 - Return ONLY the summary text"""
 
     try:
-        return await _call_gemini(prompt, expect_json=False)
+        return await _call_ai(prompt, expect_json=False)
     except Exception as e:
         logger.error(f"LinkedIn summary error: {e}")
         return f"Error: {e}"
@@ -389,7 +512,7 @@ async def generate_outreach_email(
     past_examples: list[dict] = None
 ) -> dict:
     """Generate an outreach email using Gemini, learning from past template styles."""
-    if not GEMINI_AVAILABLE:
+    if not (GEMINI_AVAILABLE or GROQ_AVAILABLE or OPENROUTER_AVAILABLE):
         subject = f"Inquiry regarding open roles at {contact_company} - {user_name}"
         body = (
             f"Dear {contact_name},\n\n"
@@ -432,7 +555,7 @@ Return a JSON object with exactly these fields:
 Return ONLY valid JSON, no markdown code fences."""
 
     try:
-        result = await _call_gemini(prompt, expect_json=True)
+        result = await _call_ai(prompt, expect_json=True)
         if result and "subject" in result and "body" in result:
             return result
     except Exception as e:
@@ -441,4 +564,104 @@ Return ONLY valid JSON, no markdown code fences."""
     return {
         "subject": f"Inquiry regarding open roles at {contact_company} - {user_name}",
         "body": f"Dear {contact_name},\n\nI hope this email finds you well. My name is {user_name}, and I am a {user_profession} interested in opportunities at {contact_company}.\n\nBest regards,\n{user_name}"
-    }
+    }
+
+
+async def generate_cover_letter(
+    full_name: str,
+    profession: str,
+    skills: list,
+    company_name: str,
+    job_title: str,
+    job_description: str = "",
+    tone: str = "professional"
+) -> str:
+    """Generate a personalized, high-converting cover letter using Gemini AI."""
+    
+    prompt = f"""You are an expert career coach and professional writer. Write a tailored cover letter for the following job application:
+
+Candidate details:
+- Name: {full_name}
+- Profession: {profession}
+- Core Skills: {', '.join(skills)}
+
+Job details:
+- Position: {job_title}
+- Company: {company_name}
+- Job Description: {job_description}
+
+Tone: {tone} (e.g. professional, enthusiastic, confident)
+
+Instructions:
+1. Address the cover letter to the hiring team at {company_name}.
+2. Make a strong opening paragraph explaining the candidate's interest in the {job_title} role at {company_name}.
+3. Connect the candidate's core skills ({', '.join(skills)}) and background to the key requirements in the job description.
+4. Keep it concise, engaging, and professional. Limit it to 3-4 paragraphs.
+5. Close with a clear call to action (requesting an interview/meeting) and a professional sign-off.
+
+Do NOT return JSON. Return ONLY the final formatted cover letter text in markdown format."""
+
+    if GEMINI_AVAILABLE or GROQ_AVAILABLE or OPENROUTER_AVAILABLE:
+        try:
+            logger.info("Calling Gemini for cover letter generation...")
+            result = await _call_ai(prompt, expect_json=False)
+            if result and len(result.strip()) > 50:
+                return result
+        except Exception as e:
+            logger.error(f"Failed to generate cover letter with Gemini: {e}")
+
+    # Fallback template
+    skills_text = f"my expertise in {', '.join(skills)}" if skills else f"my background as a {profession}"
+    return f"""Dear Hiring Team,
+
+I am writing to express my strong interest in the {job_title} position at {company_name}. With my background as a {profession} and {skills_text}, I am confident in my ability to make a meaningful contribution to your team.
+
+I have been following {company_name}'s recent achievements and am inspired by your commitment to innovation. I am eager to apply my technical and collaborative skills to help drive your upcoming projects forward and solve complex challenges.
+
+Thank you for your time and consideration. I welcome the opportunity to discuss how my experiences align with the needs of {company_name} in an interview.
+
+Sincerely,
+{full_name}"""
+
+
+async def rewrite_bullet_point(bullet_text: str, role: str) -> list[str]:
+    """Rewrite a resume bullet point to make it more professional, ATS-optimized, and metrics-driven."""
+    prompt = f"""You are an elite professional resume writer.
+Optimize this resume bullet point to make it highly professional, impact-driven, and ATS-optimized.
+
+Original Bullet: \"{bullet_text}\"
+Target Role: \"{role}\"
+
+Generate exactly 3 professional variations. Each variation must:
+1. Start with a strong action verb (e.g., Architected, Spearheaded, Optimized, Quantified).
+2. Incorporate a realistic quantifiable metric (e.g., improved efficiency by 25%, reduced cost by $12K, increased user engagement by 18%).
+3. Be concise (1 sentence).
+
+Return a JSON array containing exactly 3 strings:
+[
+  \"Variation 1...\",
+  \"Variation 2...\",
+  \"Variation 3...\"
+]
+
+Return ONLY valid JSON."""
+
+    if not (GEMINI_AVAILABLE or GROQ_AVAILABLE or OPENROUTER_AVAILABLE):
+        return [
+            f"Optimized {bullet_text} to improve system efficiency and user satisfaction.",
+            f"Spearheaded development of {bullet_text}, leading to improved performance metrics.",
+            f"Led team efforts on {bullet_text} and successfully delivered project objectives ahead of schedule."
+        ]
+
+    try:
+        result = await _call_ai(prompt, expect_json=True)
+        if isinstance(result, list) and len(result) >= 3:
+            return result[:3]
+    except Exception as e:
+        logger.error(f"Bullet rewriter error: {e}")
+
+    return [
+        f"Optimized {bullet_text} to improve system efficiency and user satisfaction.",
+        f"Spearheaded development of {bullet_text}, leading to improved performance metrics.",
+        f"Led team efforts on {bullet_text} and successfully delivered project objectives ahead of schedule."
+    ]

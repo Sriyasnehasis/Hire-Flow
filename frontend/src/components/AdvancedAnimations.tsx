@@ -106,7 +106,7 @@ export const AmbientGlow = () => {
     <div 
       className="fixed inset-0 pointer-events-none z-[5] overflow-hidden"
       style={{
-        background: `radial-gradient(circle 400px at ${mousePos.x}px ${mousePos.y}px, rgba(0, 184, 212, 0.08), transparent 80%)`
+        background: `radial-gradient(circle 500px at ${mousePos.x}px ${mousePos.y}px, rgba(239, 217, 188, 0.15), transparent 80%)`
       }}
     />
   );

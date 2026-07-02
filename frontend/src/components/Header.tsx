@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { Menu, X, LogOut, Settings } from "lucide-react";
+import { SiteLogo } from "./SiteLogo";
 import { Button } from "./UI";
 
 interface HeaderProps {
@@ -16,14 +17,19 @@ export const Header: React.FC<HeaderProps> = ({ userName, onLogout }) => {
       <nav className="max-w-7xl mx-auto flex items-center justify-between h-16 px-4 md:px-6">
         {/* Logo */}
         <Link href="/dashboard" className="flex items-center gap-2">
+          <SiteLogo className="w-10 h-10" />
           <img
-            src="/hireflow-logo-icon.svg"
-            alt="HireFlow"
-            className="w-8 h-8"
+            src="/careerzene-name-light.svg?v=2"
+            alt="CareerZene"
+            className="h-6 w-auto hidden md:inline dark:md:hidden"
+            draggable={false}
           />
-          <span className="font-bold text-lg text-brand-600 hidden md:inline">
-            HireFlow
-          </span>
+          <img
+            src="/careerzene-name-dark.svg?v=2"
+            alt="CareerZene"
+            className="h-6 w-auto hidden dark:md:inline"
+            draggable={false}
+          />
         </Link>
 
         {/* Mobile menu button */}
