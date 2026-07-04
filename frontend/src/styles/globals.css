@@ -4,64 +4,64 @@
 
 :root {
   /* Spec Backgrounds */
-  --bg-page: #F8FAFC;        /* cool slate off-white, page base */
-  --bg-surface: #FFFFFF;     /* pure white for cards, raised panels */
-  --bg-surface-alt: #F1F5F9; /* alternating raised background panels */
+  --bg-page: #F2EEE6;        /* warm oatmeal, page base */
+  --bg-surface: #FBF9F4;     /* cards, nav bar, raised panels */
+  --bg-surface-alt: #FFFFFF; /* feature cards floating on page */
 
   /* Spec Text */
-  --text-primary: #0F172A;   /* slate-900, clean dark text */
-  --text-secondary: #475569; /* slate-600, muted subtext */
+  --text-primary: #1F2A24;   /* deep forest-charcoal, headlines/body */
+  --text-secondary: #5B6B61; /* muted forest-grey, subtext/captions */
 
   /* Spec Accent */
-  --accent: #0891B2;         /* cyan-600 — primary CTA, links, highlights */
-  --accent-hover: #0E7490;   /* cyan-700 for hover/active states */
-  --accent-soft: #ECFEFF;    /* cyan-50, tint for badges, focus rings */
-  --accent-2: #0D9488;       /* teal-600, secondary accent */
+  --accent: #C2762E;         /* burnt clay — primary CTA, links, highlights */
+  --accent-hover: #A8631F;   /* darker clay for hover/active states */
+  --accent-soft: #EFD9BC;    /* tint for badges, hover backgrounds, focus rings */
+  --accent-2: #3F6B5B;       /* muted sage */
 
   /* Spec Borders */
-  --border: #E2E8F0;         /* slate-200, clean hairline borders */
+  --border: #E2DACB;         /* hairline borders on cards/nav */
 
   /* Spec Semantic */
-  --success: #0D9488;
-  --warning: #EA580C;
+  --success: #3F6B5B;
+  --warning: #C2762E;
 
   /* Tailwind Aliases */
   --bg: var(--bg-page);
   --bg-raised: var(--bg-surface-alt);
   --text: var(--text-primary);
   --text-muted: var(--text-secondary);
-  --selection: rgba(8, 145, 178, 0.15);
+  --selection: rgba(194, 118, 46, 0.15);
 }
 
 .dark {
   /* Spec Backgrounds */
-  --bg-page: #0B0F19;        /* deep dark slate, page base */
-  --bg-surface: #111827;     /* dark gray-900 for cards */
-  --bg-surface-alt: #1F2937; /* raised panels */
+  --bg-page: #14110F;        /* charcoal, page base */
+  --bg-surface: #221C18;     /* cards, nav bar, raised panels */
+  --bg-surface-alt: #2A231D; /* feature cards floating on page */
 
   /* Spec Text */
-  --text-primary: #F9FAFB;   /* clean off-white text */
-  --text-secondary: #9CA3AF; /* muted gray-400 */
+  --text-primary: #F5EFE6;   /* warm off-white, headlines/body */
+  --text-secondary: #A89D8E; /* muted warm grey, subtext/captions */
 
   /* Spec Accent */
-  --accent: #22D3EE;         /* cyan-400 — primary CTA, links, highlights */
-  --accent-hover: #06B6D4;   /* cyan-500 for hover */
-  --accent-soft: #083344;    /* cyan-950, tint for dark badges */
-  --accent-2: #2DD4BF;       /* teal-400 */
+  --accent: #E8A23D;         /* warm amber — primary CTA, links, highlights */
+  --accent-hover: #C97B3D;   /* bronze for hover/active states */
+  --accent-soft: #3A312A;    /* tint for badges, hover backgrounds, focus rings */
+  --accent-2: #C97B3D;       /* bronze, used sparingly */
 
   /* Spec Borders */
-  --border: #1F2937;         /* dark gray-800 hairline borders */
+  --border: #3A312A;         /* hairline borders on cards/nav */
 
   /* Spec Semantic */
-  --success: #34D399;
-  --warning: #F59E0B;
+  --success: #5FD9A4;
+  --warning: #E8A23D;
 
   /* Tailwind Aliases */
   --bg: var(--bg-page);
   --bg-raised: var(--bg-surface-alt);
   --text: var(--text-primary);
   --text-muted: var(--text-secondary);
-  --selection: rgba(34, 211, 238, 0.15);
+  --selection: rgba(232, 162, 61, 0.15);
 }
 
 @layer base {
