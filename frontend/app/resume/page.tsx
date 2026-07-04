@@ -1581,7 +1581,7 @@ export default function ResumePage() {
                         <Sparkles className="text-accent" size={32} />
                       </div>
                       <h3 className="text-xl font-black text-text mb-2">Generate with AI</h3>
-                      <p className="text-sm text-text-muted leading-relaxed mb-8">We combine your HireFlow profile + GitHub repositories to craft an ATS-optimised resume tailored to the role you want.</p>
+                      <p className="text-sm text-text-muted leading-relaxed mb-8">We combine your CareerZene profile + GitHub repositories to craft an ATS-optimised resume tailored to the role you want.</p>
 
                       <div className="space-y-5">
                         <div>

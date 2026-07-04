@@ -116,7 +116,7 @@ export default function OAuthCallbackPage() {
       <div className="absolute top-8 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 z-20">
         <SiteLogo className="w-12 h-12" />
         <span className="text-[9px] font-black tracking-[0.5em] text-text-muted/40 uppercase">
-          HireFlow
+          CareerZene
         </span>
       </div>
 
