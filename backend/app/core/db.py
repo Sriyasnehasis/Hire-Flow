@@ -14,9 +14,17 @@ engine = create_engine(os.getenv("POSTGRES_URL"), poolclass=NullPool)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
-# MongoDB (NoSQL) - For storing raw, messy scraped HTML/JSON
-mongo_client = AsyncIOMotorClient(os.getenv("MONGO_URL"))
-raw_db = mongo_client.extract_resume_raw
+# MongoDB (NoSQL) - For storing raw, messy scraped HTML/JSON (Optional)
+mongo_client = None
+raw_db = None
+mongo_url = os.getenv("MONGO_URL")
+if mongo_url:
+    try:
+        mongo_client = AsyncIOMotorClient(mongo_url)
+        raw_db = mongo_client.extract_resume_raw
+        print("[DB] MongoDB connection initialized")
+    except Exception as e:
+        print(f"[DB] Warning: Could not connect to MongoDB: {e}")
 
 # Dependency to get a DB session in your API routes
 def get_db():

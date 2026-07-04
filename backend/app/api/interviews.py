@@ -36,14 +36,13 @@ async def get_available_roles():
     roles = [
         {"id": "senior_dev", "label": "Senior Developer"},
         {"id": "junior_dev", "label": "Junior Developer"},
-        {"id": "devops", "label": "DevOps Engineer"},
-        {"id": "data_scientist", "label": "Data Scientist"},
-        {"id": "product_manager", "label": "Product Manager"},
-        {"id": "fullstack", "label": "Fullstack Developer"},
         {"id": "sales_executive", "label": "Sales Executive"},
         {"id": "marketing_specialist", "label": "Marketing Specialist"},
         {"id": "customer_support", "label": "Customer Support Specialist"},
         {"id": "hr_specialist", "label": "HR Specialist"},
+        {"id": "registered_nurse", "label": "Registered Nurse"},
+        {"id": "educator_teacher", "label": "Educator / Teacher"},
+        {"id": "accountant", "label": "Accountant"},
     ]
     return {
         "roles": roles,
@@ -54,15 +53,24 @@ async def get_available_roles():
 @router.get("/past-sessions")
 async def get_past_sessions(
     current_user_id: int = Depends(security_service.get_user_from_token),
+    db: Session = Depends(get_db),
 ):
-    """Retrieve user's historical interview logs from MongoDB"""
+    """Retrieve user's historical interview logs from PostgreSQL"""
     try:
-        cursor = raw_db.interview_sessions.find({"user_id": current_user_id}).sort("created_at", -1)
+        from app.models.interview import InterviewSessionReport
+        results = db.query(InterviewSessionReport).filter(
+            InterviewSessionReport.user_id == current_user_id
+        ).order_by(InterviewSessionReport.created_at.desc()).all()
+        
         sessions = []
-        async for doc in cursor:
-            # Map ObjectId to string
-            doc["_id"] = str(doc["_id"])
-            sessions.append(doc)
+        for doc in results:
+            data = dict(doc.report_data)
+            data["_id"] = str(doc.id)
+            data["id"] = doc.id
+            data["session_id"] = doc.session_id
+            data["user_id"] = doc.user_id
+            data["created_at"] = doc.created_at.isoformat()
+            sessions.append(data)
         return sessions
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to fetch past sessions: {str(e)}")
@@ -92,14 +100,13 @@ async def start_interview(
     role_mapping = {
         "senior_dev": InterviewRole.SENIOR_DEVELOPER,
         "junior_dev": InterviewRole.JUNIOR_DEVELOPER,
-        "devops": InterviewRole.DEVOPS_ENGINEER,
-        "data_scientist": InterviewRole.DATA_SCIENTIST,
-        "product_manager": InterviewRole.PRODUCT_MANAGER,
-        "fullstack": InterviewRole.FULLSTACK_ENGINEER,
         "sales_executive": InterviewRole.SALES_EXECUTIVE,
         "marketing_specialist": InterviewRole.MARKETING_SPECIALIST,
         "customer_support": InterviewRole.CUSTOMER_SUPPORT,
         "hr_specialist": InterviewRole.HR_SPECIALIST,
+        "registered_nurse": InterviewRole.REGISTERED_NURSE,
+        "educator_teacher": InterviewRole.EDUCATOR_TEACHER,
+        "accountant": InterviewRole.ACCOUNTANT,
     }
     
     if request.role not in role_mapping:
@@ -296,20 +303,33 @@ async def toggle_screen_share(
 async def end_interview(
     session_id: str,
     current_user_id: int = Depends(security_service.get_user_from_token),
+    db: Session = Depends(get_db),
 ):
     """End interview and generate comprehensive report"""
     try:
         report = mock_interview_service.end_interview(session_id)
         
-        # Save session report to MongoDB
+        # Save session report to PostgreSQL
         from datetime import datetime
-        report_doc = dict(report)
-        report_doc["user_id"] = current_user_id
-        report_doc["created_at"] = datetime.utcnow().isoformat()
+        from app.models.interview import InterviewSessionReport
+        
+        db_report = InterviewSessionReport(
+            session_id=session_id,
+            user_id=current_user_id,
+            role=report.get("role", "General Professional"),
+            overall_score=float(report.get("overall_score", 0)),
+            score_rating=report.get("score_rating", "PASS"),
+            duration_minutes=float(report.get("duration_minutes", 0)),
+            report_data=report,
+            created_at=datetime.utcnow()
+        )
         try:
-            await raw_db.interview_sessions.insert_one(report_doc)
+            db.add(db_report)
+            db.commit()
+            print(f"[DB SUCCESS] Saved session report to PostgreSQL: {session_id}")
         except Exception as db_err:
-            print(f"[DB ERROR] Failed to save session to MongoDB: {db_err}")
+            db.rollback()
+            print(f"[DB ERROR] Failed to save session to PostgreSQL: {db_err}")
         
         return {
             "status": "interview_completed",

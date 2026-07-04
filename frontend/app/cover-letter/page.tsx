@@ -35,6 +35,57 @@ export default function CoverLetterPage() {
     ? process.env.NEXT_PUBLIC_API_URL
     : `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/api/v1`;
 
+  // Prefill cover letter fields from user's latest resume
+  React.useEffect(() => {
+    if (!token) return;
+    
+    const fetchLatestResume = async () => {
+      try {
+        const res = await fetch(`${apiBase}/resumes`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (res.ok) {
+          const resumesData = await res.json();
+          if (resumesData && resumesData.length > 0) {
+            // Sort by uploaded_at desc to get latest
+            const latest = resumesData.sort((a: any, b: any) => 
+              new Date(b.uploaded_at).getTime() - new Date(a.uploaded_at).getTime()
+            )[0];
+            
+            // Extract skills from parsed_skills (which can be JSON or plain text)
+            let skillsStr = "";
+            if (latest.parsed_skills) {
+              try {
+                const skillsObj = JSON.parse(latest.parsed_skills);
+                if (Array.isArray(skillsObj)) {
+                  skillsStr = skillsObj.join(", ");
+                } else if (typeof skillsObj === "object") {
+                  const allSkills = Object.values(skillsObj).flat();
+                  skillsStr = allSkills.join(", ");
+                } else {
+                  skillsStr = String(skillsObj);
+                }
+              } catch (e) {
+                skillsStr = String(latest.parsed_skills);
+              }
+            }
+            
+            setFormData(prev => ({
+              ...prev,
+              full_name: prev.full_name || user?.full_name || "",
+              profession: prev.profession || latest.title || user?.profession || "",
+              skills: prev.skills || skillsStr
+            }));
+          }
+        }
+      } catch (err) {
+        console.error("Failed to prefill cover letter from resume:", err);
+      }
+    };
+    
+    fetchLatestResume();
+  }, [token, apiBase, user]);
+
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);

@@ -34,7 +34,6 @@ const CountUp = ({ value, suffix = "" }: CountUpProps) => {
   const [count, setCount] = useState(0);
   const ref = useRef<HTMLSpanElement>(null);
   const shouldReduceMotion = useReducedMotion();
-  const isInView = useInView(ref, { once: true, margin: "-10% 0px -10% 0px" });
 
   useEffect(() => {
     if (shouldReduceMotion) {
@@ -42,24 +41,22 @@ const CountUp = ({ value, suffix = "" }: CountUpProps) => {
       return;
     }
 
-    if (isInView) {
-      let startTimestamp: number | null = null;
-      const duration = 1200; // 1.2s animation
+    let startTimestamp: number | null = null;
+    const duration = 1200; // 1.2s animation
 
-      const step = (timestamp: number) => {
-        if (!startTimestamp) startTimestamp = timestamp;
-        const progress = Math.min((timestamp - startTimestamp) / duration, 1);
-        const easedProgress = easeOutExpo(progress);
-        setCount(easedProgress * numericValue);
+    const step = (timestamp: number) => {
+      if (!startTimestamp) startTimestamp = timestamp;
+      const progress = Math.min((timestamp - startTimestamp) / duration, 1);
+      const easedProgress = easeOutExpo(progress);
+      setCount(easedProgress * numericValue);
 
-        if (progress < 1) {
-          window.requestAnimationFrame(step);
-        }
-      };
+      if (progress < 1) {
+        window.requestAnimationFrame(step);
+      }
+    };
 
-      window.requestAnimationFrame(step);
-    }
-  }, [isInView, numericValue, shouldReduceMotion]);
+    window.requestAnimationFrame(step);
+  }, [numericValue, shouldReduceMotion]);
 
   return (
     <span ref={ref}>
@@ -278,7 +275,7 @@ export default function Home() {
           >
             <p>
               An all-in-one career platform designed to guide you through every
-              step of your job hunt. Build ATS-optimized resumes, practice
+              step of your job hunt. Build tailored, industry-aligned resumes, practice
               realistic mock interviews, and organize your applications. Prepare
               with guidance, apply with confidence.
             </p>
@@ -334,7 +331,7 @@ export default function Home() {
             className="grid grid-cols-2 md:grid-cols-4 gap-4 max-w-4xl mx-auto pt-16"
           >
             {[
-              { label: "Avg ATS Match", val: "85", suffix: "%" },
+              { label: "Resumes Tailored", val: "1200", suffix: "+" },
               { label: "Jobs Aggregated", val: "10", suffix: "K+" },
               { label: "Confidence Boost", val: "95", suffix: "%" },
               { label: "Mock Interviews", val: "500", suffix: "+" },
@@ -388,7 +385,7 @@ export default function Home() {
           {[
             {
               title: "AI Resume Builder",
-              desc: "Build customized, ATS-friendly resumes using professional modern templates.",
+              desc: "Build customized, industry-aligned resumes using professional templates.",
               icon: IconShieldCheck,
             },
             {

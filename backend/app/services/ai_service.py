@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 _GEMINI_MODELS = [
     "gemini-2.5-flash-lite",   # Primary: best daily quota on free tier
     "gemini-2.5-flash",        # Fallback: stronger reasoning
-    "gemini-1.5-flash",        # Stable older model
+    "gemini-2.0-flash",        # Stable fallback
 ]
 
 GEMINI_AVAILABLE = False

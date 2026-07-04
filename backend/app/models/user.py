@@ -60,3 +60,4 @@ class User(Base):
     # Relationships
     resumes = relationship("Resume", back_populates="user", cascade="all, delete-orphan")
     applications = relationship("JobApplication", back_populates="user", cascade="all, delete-orphan")
+    interviews = relationship("InterviewSessionReport", back_populates="user", cascade="all, delete-orphan")

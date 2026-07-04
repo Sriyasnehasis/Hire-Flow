@@ -420,12 +420,15 @@ export default function InterviewChat() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {[
-                { role: "Junior Developer", emoji: "👨‍💻" },
-                { role: "Senior Developer", emoji: "👴" },
-                { role: "DevOps Engineer", emoji: "🔧" },
-                { role: "Data Scientist", emoji: "📊" },
-                { role: "Product Manager", emoji: "📱" },
-                { role: "Fullstack Developer", emoji: "🌐" },
+                { role: "Junior Developer", emoji: "🎓" },
+                { role: "Senior Developer", emoji: "👨‍💻" },
+                { role: "Sales Executive", emoji: "💼" },
+                { role: "Marketing Specialist", emoji: "📢" },
+                { role: "Customer Support Specialist", emoji: "🎧" },
+                { role: "HR Specialist", emoji: "👥" },
+                { role: "Registered Nurse", emoji: "🩺" },
+                { role: "Educator / Teacher", emoji: "🏫" },
+                { role: "Accountant", emoji: "📈" },
               ].map((item) => (
                 <button
                   key={item.role}

@@ -24,6 +24,9 @@ class InterviewRole(str, Enum):
     MARKETING_SPECIALIST = "Marketing Specialist"
     CUSTOMER_SUPPORT = "Customer Support Specialist"
     HR_SPECIALIST = "HR Specialist"
+    REGISTERED_NURSE = "Registered Nurse"
+    EDUCATOR_TEACHER = "Educator / Teacher"
+    ACCOUNTANT = "Accountant"
 
 class InterviewQuestion(BaseModel):
     id: str
@@ -431,6 +434,60 @@ class MockInterviewService:
                     difficulty="hard",
                     category="technical",
                     expected_keywords=["retention", "recruitment funnel", "turnover rate", "time-to-hire", "onboarding success"]
+                )
+            ],
+            InterviewRole.REGISTERED_NURSE: [
+                InterviewQuestion(
+                    id=str(uuid.uuid4()),
+                    question_text="Describe a time when you had to handle a high-stress medical emergency. What was your role and how did you coordinate with the clinical team?",
+                    role=InterviewRole.REGISTERED_NURSE,
+                    difficulty="medium",
+                    category="behavioral",
+                    expected_keywords=["emergency", "coordination", "clinical", "triage", "communication", "calm"]
+                ),
+                InterviewQuestion(
+                    id=str(uuid.uuid4()),
+                    question_text="How do you handle patient advocacy when you disagree with a physician's treatment plan?",
+                    role=InterviewRole.REGISTERED_NURSE,
+                    difficulty="hard",
+                    category="technical",
+                    expected_keywords=["patient advocacy", "compliance", "ethics", "communication", "safety", "escalation"]
+                )
+            ],
+            InterviewRole.EDUCATOR_TEACHER: [
+                InterviewQuestion(
+                    id=str(uuid.uuid4()),
+                    question_text="What is your philosophy on classroom management, and how do you handle highly disruptive students?",
+                    role=InterviewRole.EDUCATOR_TEACHER,
+                    difficulty="medium",
+                    category="behavioral",
+                    expected_keywords=["classroom management", "de-escalation", "empathy", "structure", "positive reinforcement"]
+                ),
+                InterviewQuestion(
+                    id=str(uuid.uuid4()),
+                    question_text="Describe a lesson plan you developed that failed to engage students, and how you adapted it in real-time.",
+                    role=InterviewRole.EDUCATOR_TEACHER,
+                    difficulty="medium",
+                    category="scenario",
+                    expected_keywords=["adaptation", "engagement", "feedback", "assessment", "learning outcomes"]
+                )
+            ],
+            InterviewRole.ACCOUNTANT: [
+                InterviewQuestion(
+                    id=str(uuid.uuid4()),
+                    question_text="Walk me through how you prepare for a financial audit and ensure regulatory compliance.",
+                    role=InterviewRole.ACCOUNTANT,
+                    difficulty="hard",
+                    category="technical",
+                    expected_keywords=["audit", "compliance", "reconciliation", "general ledger", "GAAP", "documentation"]
+                ),
+                InterviewQuestion(
+                    id=str(uuid.uuid4()),
+                    question_text="Describe a time when you discovered a discrepancy in financial records. How did you investigate and resolve it?",
+                    role=InterviewRole.ACCOUNTANT,
+                    difficulty="medium",
+                    category="behavioral",
+                    expected_keywords=["discrepancy", "investigation", "reconciliation", "internal controls", "verification"]
                 )
             ],
         }

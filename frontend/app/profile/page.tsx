@@ -323,8 +323,8 @@ export default function ProfilePage() {
                               <Github size={24} />
                             </div>
                             <div>
-                              <h4 className="text-xs font-black uppercase tracking-widest text-white">GitHub OAuth Sync</h4>
-                              <p className="text-[10px] text-white/40 mt-1">Connect your account to synchronize technical repositories and skill metadata.</p>
+                              <h4 className="text-xs font-black uppercase tracking-widest text-white">GitHub Profile Import</h4>
+                              <p className="text-[10px] text-white/40 mt-1">Connect your account to import your repositories and build your technical skills profile.</p>
                             </div>
                           </div>
                           
@@ -337,7 +337,7 @@ export default function ProfilePage() {
                                 className="px-5 py-2.5 border border-white/10 rounded-xl text-[10px] font-black uppercase tracking-widest text-white hover:border-[#00E5FF] hover:text-[#00E5FF] disabled:opacity-50 transition-all flex items-center gap-2"
                               >
                                 <RefreshCw className={syncingGithub ? "animate-spin" : ""} size={12} />
-                                <span>{syncingGithub ? "Syncing..." : "Sync Metadata"}</span>
+                                <span>{syncingGithub ? "Importing..." : "Import Metadata"}</span>
                               </button>
                               <button 
                                 type="button"

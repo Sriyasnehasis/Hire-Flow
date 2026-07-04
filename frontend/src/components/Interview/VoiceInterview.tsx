@@ -60,10 +60,13 @@ const VoiceInterview = () => {
   const roles = [
     { id: "senior_dev", label: "👨‍💻 Senior Developer" },
     { id: "junior_dev", label: "🎓 Junior Developer" },
-    { id: "devops", label: "🚀 DevOps Engineer" },
-    { id: "data_scientist", label: "📊 Data Scientist" },
-    { id: "product_manager", label: "📱 Product Manager" },
-    { id: "fullstack", label: "⚙️ Fullstack Developer" },
+    { id: "sales_executive", label: "💼 Sales Executive" },
+    { id: "marketing_specialist", label: "📢 Marketing Specialist" },
+    { id: "customer_support", label: "🎧 Customer Support Specialist" },
+    { id: "hr_specialist", label: "👥 HR Specialist" },
+    { id: "registered_nurse", label: "🩺 Registered Nurse" },
+    { id: "educator_teacher", label: "🏫 Educator / Teacher" },
+    { id: "accountant", label: "📈 Accountant" },
   ];
 
   useEffect(() => {

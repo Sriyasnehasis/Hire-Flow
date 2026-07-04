@@ -417,14 +417,13 @@ export default function InterviewsPage() {
                   >
                     <option value="senior_dev">Senior Developer</option>
                     <option value="junior_dev">Junior Developer</option>
-                    <option value="devops">DevOps Engineer</option>
-                    <option value="data_scientist">Data Scientist</option>
-                    <option value="product_manager">Product Manager</option>
-                    <option value="fullstack">Fullstack Developer</option>
                     <option value="sales_executive">Sales Executive</option>
                     <option value="marketing_specialist">Marketing Specialist</option>
                     <option value="customer_support">Customer Support Specialist</option>
                     <option value="hr_specialist">HR Specialist</option>
+                    <option value="registered_nurse">Registered Nurse</option>
+                    <option value="educator_teacher">Educator / Teacher</option>
+                    <option value="accountant">Accountant</option>
                   </select>
                 </div>
 

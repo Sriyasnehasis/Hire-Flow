@@ -49,12 +49,63 @@ async def search_live_jobs(
         query = db.query(JobListing)
         
         if keyword:
-            keyword_lower = keyword.lower()
-            query = query.filter(
-                (JobListing.title.ilike(f"%{keyword_lower}%")) |
-                (JobListing.description.ilike(f"%{keyword_lower}%")) |
-                (JobListing.company.ilike(f"%{keyword_lower}%"))
-            )
+            import re
+            from sqlalchemy import or_
+            keyword_normalized = re.sub(r'\s+', ' ', keyword.strip())
+            
+            # Case 1: OR Boolean logic (e.g. "React OR Python")
+            if " or " in keyword_normalized.lower():
+                terms = re.split(r'\s+or\s+', keyword_normalized, flags=re.IGNORECASE)
+                filters = []
+                for term in terms:
+                    t = term.strip().lower()
+                    if t:
+                        filters.append(
+                            (JobListing.title.ilike(f"%{t}%")) |
+                            (JobListing.description.ilike(f"%{t}%")) |
+                            (JobListing.company.ilike(f"%{t}%"))
+                        )
+                if filters:
+                    query = query.filter(or_(*filters))
+                    
+            # Case 2: NOT Boolean logic (e.g. "Developer NOT Manager")
+            elif " not " in keyword_normalized.lower():
+                parts = re.split(r'\s+not\s+', keyword_normalized, maxsplit=1, flags=re.IGNORECASE)
+                include_term = parts[0].strip().lower() if len(parts) > 0 else ""
+                exclude_term = parts[1].strip().lower() if len(parts) > 1 else ""
+                
+                if include_term:
+                    query = query.filter(
+                        (JobListing.title.ilike(f"%{include_term}%")) |
+                        (JobListing.description.ilike(f"%{include_term}%")) |
+                        (JobListing.company.ilike(f"%{include_term}%"))
+                    )
+                if exclude_term:
+                    query = query.filter(
+                        ~JobListing.title.ilike(f"%{exclude_term}%"),
+                        ~JobListing.description.ilike(f"%{exclude_term}%"),
+                        ~JobListing.company.ilike(f"%{exclude_term}%")
+                    )
+                    
+            # Case 3: AND Boolean logic (e.g. "React AND Python")
+            elif " and " in keyword_normalized.lower():
+                terms = re.split(r'\s+and\s+', keyword_normalized, flags=re.IGNORECASE)
+                for term in terms:
+                    t = term.strip().lower()
+                    if t:
+                        query = query.filter(
+                            (JobListing.title.ilike(f"%{t}%")) |
+                            (JobListing.description.ilike(f"%{t}%")) |
+                            (JobListing.company.ilike(f"%{t}%"))
+                        )
+            else:
+                # Default case (e.g. "Software Developer")
+                keyword_lower = keyword_normalized.lower()
+                query = query.filter(
+                    (JobListing.title.ilike(f"%{keyword_lower}%")) |
+                    (JobListing.description.ilike(f"%{keyword_lower}%")) |
+                    (JobListing.company.ilike(f"%{keyword_lower}%"))
+                )
             
         if location and location.lower() not in ["india", "remote"]:
             location_lower = location.lower()
