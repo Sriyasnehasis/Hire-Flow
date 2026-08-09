@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
@@ -19,6 +19,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [oauthLoading, setOauthLoading] = useState<"google" | "github" | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,6 +80,32 @@ export default function LoginPage() {
   const apiBase = rawApiUrl.endsWith("/api/v1")
     ? rawApiUrl
     : `${rawApiUrl}/api/v1`;
+
+  /**
+   * Wake up the Render backend before redirecting to OAuth.
+   * Render free tier spins down after inactivity. Without this,
+   * users see Render's raw "SERVICE WAKING UP" page instead of
+   * Google/GitHub's OAuth consent screen.
+   */
+  const handleOAuthLogin = useCallback(async (provider: "google" | "github") => {
+    setOauthLoading(provider);
+    const oauthUrl = `${apiBase}/auth/${provider}/login`;
+    try {
+      // Ping the health endpoint — this wakes up the Render dyno.
+      // We allow up to 15 s for cold start, then redirect anyway.
+      const baseUrl = rawApiUrl.replace(/\/api\/v1$/, "");
+      await Promise.race([
+        fetch(`${baseUrl}/health`, { method: "GET", mode: "no-cors" }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 15000)),
+      ]);
+    } catch {
+      // Either timed out or health check failed — redirect anyway.
+      // The dyno should be awake enough by now.
+    } finally {
+      // Redirect to OAuth — service should be awake now.
+      window.location.href = oauthUrl;
+    }
+  }, [apiBase, rawApiUrl]);
 
   return (
     <div className="min-h-screen bg-bg flex items-center justify-center relative overflow-hidden px-4 font-sans text-text transition-colors duration-200">
@@ -170,20 +197,46 @@ export default function LoginPage() {
         </div>
 
         <div className="flex gap-3">
-          <a
-            href={`${apiBase}/auth/google/login`}
-            className="flex-1 flex items-center justify-center gap-2 border border-border hover:bg-bg-raised text-text hover:border-accent/40 rounded-xl py-3.5 text-xs font-bold transition-all shadow-sm hover:scale-[1.02] active:scale-[0.98]"
+          <button
+            type="button"
+            onClick={() => handleOAuthLogin("google")}
+            disabled={oauthLoading !== null}
+            className="flex-1 flex items-center justify-center gap-2 border border-border hover:bg-bg-raised text-text hover:border-accent/40 rounded-xl py-3.5 text-xs font-bold transition-all shadow-sm hover:scale-[1.02] active:scale-[0.98] disabled:opacity-60 disabled:cursor-wait disabled:scale-100"
           >
-            <IconBrandGoogle size={16} className="text-accent" />
-            <span>Google</span>
-          </a>
-          <a
-            href={`${apiBase}/auth/github/login`}
-            className="flex-1 flex items-center justify-center gap-2 border border-border hover:bg-bg-raised text-text hover:border-accent/40 rounded-xl py-3.5 text-xs font-bold transition-all shadow-sm hover:scale-[1.02] active:scale-[0.98]"
+            {oauthLoading === "google" ? (
+              <>
+                <svg className="animate-spin" width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                  <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" strokeLinecap="round" />
+                </svg>
+                <span>Waking up server…</span>
+              </>
+            ) : (
+              <>
+                <IconBrandGoogle size={16} className="text-accent" />
+                <span>Google</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => handleOAuthLogin("github")}
+            disabled={oauthLoading !== null}
+            className="flex-1 flex items-center justify-center gap-2 border border-border hover:bg-bg-raised text-text hover:border-accent/40 rounded-xl py-3.5 text-xs font-bold transition-all shadow-sm hover:scale-[1.02] active:scale-[0.98] disabled:opacity-60 disabled:cursor-wait disabled:scale-100"
           >
-            <IconBrandGithub size={16} className="text-text-muted" />
-            <span>GitHub</span>
-          </a>
+            {oauthLoading === "github" ? (
+              <>
+                <svg className="animate-spin" width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                  <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" strokeLinecap="round" />
+                </svg>
+                <span>Waking up server…</span>
+              </>
+            ) : (
+              <>
+                <IconBrandGithub size={16} className="text-text-muted" />
+                <span>GitHub</span>
+              </>
+            )}
+          </button>
         </div>
 
         <div className="mt-8 text-center">
