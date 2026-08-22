@@ -23,7 +23,9 @@ class ATSAnalyzer:
     async def analyze_resume_dynamic(
         cls,
         resume_text: str,
-        job_description: str
+        job_description: str,
+        years_of_experience: float = None,
+        preferred_roles: List[str] = None
     ) -> Dict[str, Any]:
         """
         Dynamically analyze resume against a job description using Gemini AI.
@@ -64,14 +66,33 @@ class ATSAnalyzer:
                 "learning_path": {"resources": {}, "total_hours": 0, "estimated_weeks": 0, "recommendation": ""}
             }
             
+        experience_info = ""
+        if years_of_experience is not None:
+            level = "Junior (0-2 years)"
+            if years_of_experience >= 6.0:
+                level = "Senior (6+ years)"
+            elif years_of_experience >= 3.0:
+                level = "Mid-Level (3-5 years)"
+            experience_info = f"\nCandidate's Target Seniority Level: {level} ({years_of_experience} years of experience)\n"
+
+        roles_info = ""
+        if preferred_roles:
+            roles_info = f"Candidate's Preferred Roles: {', '.join(preferred_roles)}\n"
+
         prompt = f"""You are an expert technical recruiter and resume parser.
 Analyze the candidate's resume against the job description below.
-
+{experience_info}{roles_info}
 JOB DESCRIPTION:
 {job_description}
 
 CANDIDATE RESUME:
 {resume_text}
+
+CRITICAL INSTRUCTION FOR SCORING & RECOMMENDATION:
+Tailor the evaluation, scoring, gap analysis, and recommendations specifically to the candidate's Target Seniority Level.
+- If the Target Seniority Level is Junior: Evaluate them relative to entry-level/junior expectations. Do not penalize them for lacking advanced leadership, complex system architecture design, or extensive years of specialization. Focus on their core foundational skills, quick learning ability, hands-on coding, and matching the baseline requirements.
+- If the Target Seniority Level is Senior: Evaluate them strictly. Check for senior-level responsibilities like system design, architecture, project leading, mentorship, and high-level domain expertise.
+- Adjust the `overall_match_percentage` to reflect how well their resume qualifies them *for their experience level* for this job.
 
 Analyze the skills required for the job and match them against the candidate's resume.
 1. Group the extracted skills into 3-5 logical categories (e.g. Core Domain Skills, Software & Tools, Soft Skills, Leadership & Management, etc.) that are contextual and highly relevant to this specific job.

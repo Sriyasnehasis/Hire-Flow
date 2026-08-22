@@ -415,15 +415,27 @@ export default function InterviewsPage() {
                     onChange={(e) => setSelectedRole(e.target.value)}
                     className="w-full bg-[var(--bg-raised)] border border-[var(--border)] rounded-xl py-3 px-4 text-xs font-bold text-[var(--text)] focus:outline-none focus:border-[var(--accent)] transition-all"
                   >
-                    <option value="senior_dev">Senior Developer</option>
-                    <option value="junior_dev">Junior Developer</option>
-                    <option value="sales_executive">Sales Executive</option>
-                    <option value="marketing_specialist">Marketing Specialist</option>
-                    <option value="customer_support">Customer Support Specialist</option>
-                    <option value="hr_specialist">HR Specialist</option>
-                    <option value="registered_nurse">Registered Nurse</option>
-                    <option value="educator_teacher">Educator / Teacher</option>
-                    <option value="accountant">Accountant</option>
+                    <optgroup label="Engineering">
+                      <option value="junior_dev">Junior Developer</option>
+                      <option value="senior_dev">Senior Developer</option>
+                      <option value="fullstack">Full Stack Engineer</option>
+                      <option value="devops">DevOps Engineer</option>
+                      <option value="data_scientist">Data Scientist</option>
+                    </optgroup>
+                    <optgroup label="Product & Management">
+                      <option value="product_manager">Product Manager</option>
+                    </optgroup>
+                    <optgroup label="Business">
+                      <option value="sales_executive">Sales Executive</option>
+                      <option value="marketing_specialist">Marketing Specialist</option>
+                      <option value="customer_support">Customer Support Specialist</option>
+                    </optgroup>
+                    <optgroup label="Other Roles">
+                      <option value="hr_specialist">HR Specialist</option>
+                      <option value="registered_nurse">Registered Nurse</option>
+                      <option value="educator_teacher">Educator / Teacher</option>
+                      <option value="accountant">Accountant</option>
+                    </optgroup>
                   </select>
                 </div>
 

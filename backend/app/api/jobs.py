@@ -579,7 +579,12 @@ async def get_skill_gap(
         raise HTTPException(status_code=404, detail="Job not found")
     
     # Calculate detailed skill gaps dynamically
-    dynamic_report = await ats_analyzer.analyze_resume_dynamic(user.resume_text, job.description)
+    dynamic_report = await ats_analyzer.analyze_resume_dynamic(
+        user.resume_text,
+        job.description,
+        years_of_experience=user.years_of_experience,
+        preferred_roles=user.preferred_roles
+    )
     
     return {
         "job": {
@@ -603,7 +608,8 @@ async def get_skill_gap(
 @router.post("/analyze-resume-vs-job")
 async def analyze_resume_vs_job(
     request: AnalysisRequest,
-    current_user_id: int = Depends(security_service.get_user_from_token)
+    current_user_id: int = Depends(security_service.get_user_from_token),
+    db: Session = Depends(get_db)
 ):
     """
     Analyze a resume against any job description.
@@ -612,8 +618,17 @@ async def analyze_resume_vs_job(
     if not request.resume_text or not request.job_description:
         raise HTTPException(status_code=400, detail="Resume and job description are required")
     
+    user = db.query(User).filter(User.id == current_user_id).first()
+    years_of_experience = user.years_of_experience if user else None
+    preferred_roles = user.preferred_roles if user else None
+    
     try:
-        dynamic_report = await ats_analyzer.analyze_resume_dynamic(request.resume_text, request.job_description)
+        dynamic_report = await ats_analyzer.analyze_resume_dynamic(
+            request.resume_text,
+            request.job_description,
+            years_of_experience=years_of_experience,
+            preferred_roles=preferred_roles
+        )
         formatting = ats_analyzer.check_formatting_compliance(request.resume_text)
         
         return {
@@ -658,7 +673,12 @@ async def get_improvement_resources(
         raise HTTPException(status_code=404, detail="Job not found")
     
     # Get learning resources dynamically
-    dynamic_report = await ats_analyzer.analyze_resume_dynamic(user.resume_text, job.description)
+    dynamic_report = await ats_analyzer.analyze_resume_dynamic(
+        user.resume_text,
+        job.description,
+        years_of_experience=user.years_of_experience,
+        preferred_roles=user.preferred_roles
+    )
     priority_skills = dynamic_report["priority_skills"]
     learning_path = dynamic_report["learning_path"]
     
@@ -708,7 +728,12 @@ async def get_skill_analysis(
         if not job.description:
             continue
         
-        dynamic_report = await ats_analyzer.analyze_resume_dynamic(user.resume_text, job.description)
+        dynamic_report = await ats_analyzer.analyze_resume_dynamic(
+            user.resume_text,
+            job.description,
+            years_of_experience=user.years_of_experience,
+            preferred_roles=user.preferred_roles
+        )
         category_gaps = dynamic_report["category_gaps"]
         
         # Track which skills appear most frequently in job descriptions

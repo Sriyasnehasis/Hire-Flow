@@ -34,8 +34,12 @@ class ScreenShareToggleRequest(BaseModel):
 async def get_available_roles():
     """Get all available interview roles"""
     roles = [
-        {"id": "senior_dev", "label": "Senior Developer"},
         {"id": "junior_dev", "label": "Junior Developer"},
+        {"id": "senior_dev", "label": "Senior Developer"},
+        {"id": "fullstack", "label": "Full Stack Engineer"},
+        {"id": "devops", "label": "DevOps Engineer"},
+        {"id": "data_scientist", "label": "Data Scientist"},
+        {"id": "product_manager", "label": "Product Manager"},
         {"id": "sales_executive", "label": "Sales Executive"},
         {"id": "marketing_specialist", "label": "Marketing Specialist"},
         {"id": "customer_support", "label": "Customer Support Specialist"},
@@ -100,6 +104,10 @@ async def start_interview(
     role_mapping = {
         "senior_dev": InterviewRole.SENIOR_DEVELOPER,
         "junior_dev": InterviewRole.JUNIOR_DEVELOPER,
+        "devops": InterviewRole.DEVOPS_ENGINEER,
+        "data_scientist": InterviewRole.DATA_SCIENTIST,
+        "product_manager": InterviewRole.PRODUCT_MANAGER,
+        "fullstack": InterviewRole.FULLSTACK_ENGINEER,
         "sales_executive": InterviewRole.SALES_EXECUTIVE,
         "marketing_specialist": InterviewRole.MARKETING_SPECIALIST,
         "customer_support": InterviewRole.CUSTOMER_SUPPORT,
