@@ -5,25 +5,47 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2, CheckCircle2, AlertTriangle } from "lucide-react";
 import { IconBrandGithub } from "@tabler/icons-react";
 import { motion } from "framer-motion";
-import { SiteLogo } from "@/components/SiteLogo";
+
+// ─── helpers ────────────────────────────────────────────────────────────────
+
+const RAW_API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE = RAW_API.endsWith("/api/v1") ? RAW_API : `${RAW_API}/api/v1`;
+const BASE_URL = RAW_API.replace(/\/api\/v1$/, "");
+
+/**
+ * Ping the Render /health endpoint to wake the dyno.
+ * We wait up to 30 s — Render free tier can take 20-25 s to spin up.
+ */
+async function wakeBackend(): Promise<void> {
+  try {
+    await Promise.race([
+      fetch(`${BASE_URL}/health`, { method: "GET", mode: "no-cors" }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("timeout")), 30_000)
+      ),
+    ]);
+  } catch {
+    // If it timed out or errored — proceed anyway, the backend might still
+    // be waking up and may handle the next request after a brief delay.
+  }
+}
+
+// ─── main component ──────────────────────────────────────────────────────────
 
 function GitHubCallbackContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [status, setStatus] = useState<"loading" | "success" | "error">("loading");
-  const [message, setMessage] = useState("Connecting to GitHub secure node...");
+  const [message, setMessage] = useState("Waking up the server — this takes up to 30 s on first load…");
   const [isLoginFlow, setIsLoginFlow] = useState(true);
 
-  const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-  const apiBase = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawApiUrl}/api/v1`;
-
   useEffect(() => {
-    const code = searchParams.get("code");
+    const code  = searchParams.get("code");
     const state = searchParams.get("state");
-    const existingToken = localStorage.getItem("token");
+    const existingToken = typeof window !== "undefined"
+      ? localStorage.getItem("token")
+      : null;
 
-    // Determine whether this is a Login flow or a Profile linking flow
-    // If state === "login" OR there is no existing session token, it's a login/signup attempt
     const isLogin = state === "login" || !existingToken;
     setIsLoginFlow(isLogin);
 
@@ -35,35 +57,43 @@ function GitHubCallbackContent() {
 
     const processCallback = async () => {
       try {
-        if (isLogin) {
-          // ── DIRECT LOGIN / SIGNUP FLOW ───────────────────────────
-          setStatus("loading");
-          setMessage("Authenticating with GitHub and initializing session...");
+        // ── Step 1: Wake the Render dyno ────────────────────────────
+        setMessage("Waking up the server — this takes up to 30 s on first load…");
+        await wakeBackend();
 
-          const response = await fetch(`${apiBase}/auth/github/direct-login`, {
+        if (isLogin) {
+          // ── DIRECT LOGIN / SIGNUP FLOW ─────────────────────────────
+          setMessage("Authenticating with GitHub and initializing session…");
+
+          const response = await fetch(`${API_BASE}/auth/github/direct-login`, {
             method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               code,
               redirect_uri: `${window.location.origin}/github-callback`,
             }),
           });
 
-          const data = await response.json();
+          let data: any = {};
+          try {
+            data = await response.json();
+          } catch {
+            // Non-JSON body (e.g. Render wake page)
+          }
 
           if (response.ok && data.access_token) {
             localStorage.setItem("token", data.access_token);
+            if (data.refresh_token) {
+              localStorage.setItem("refresh_token", data.refresh_token);
+            }
             if (data.user) {
               localStorage.setItem("user", JSON.stringify(data.user));
             }
 
             setStatus("success");
             setMessage(
-              `Welcome, ${data.user?.full_name || data.user?.github_username || "Professional"}! Redirecting to CareerZene...`
+              `Welcome, ${data.user?.full_name || data.user?.github_username || "Professional"}! Redirecting…`
             );
-
             setTimeout(() => {
               if (data.user && !data.user.profession) {
                 router.replace("/auth/onboarding");
@@ -72,15 +102,21 @@ function GitHubCallbackContent() {
               }
             }, 1200);
           } else {
+            const errMsg =
+              data.detail ||
+              (response.status === 500
+                ? "Server error — GitHub credentials may not be configured on the backend."
+                : response.status === 400
+                ? "GitHub rejected the code (it may have expired — please try again)."
+                : "GitHub authentication failed. Please try again.");
             setStatus("error");
-            setMessage(data.detail || "GitHub authentication failed. Please try again.");
+            setMessage(errMsg);
           }
         } else {
-          // ── PROFILE REPOSITORY LINKING FLOW ──────────────────────
-          setStatus("loading");
-          setMessage("Linking GitHub profile and syncing repository metadata...");
+          // ── PROFILE REPOSITORY LINKING FLOW ───────────────────────
+          setMessage("Linking GitHub profile and syncing repository metadata…");
 
-          const response = await fetch(`${apiBase}/github/auth/callback?code=${code}`, {
+          const response = await fetch(`${API_BASE}/github/auth/callback?code=${code}`, {
             method: "POST",
             headers: {
               Authorization: `Bearer ${existingToken}`,
@@ -88,15 +124,15 @@ function GitHubCallbackContent() {
             },
           });
 
-          const data = await response.json();
+          let data: any = {};
+          try { data = await response.json(); } catch { /* ignore */ }
 
           if (response.ok && data.success) {
             setStatus("success");
-            setMessage(`Successfully linked GitHub account: @${data.github_username}! Redirecting to profile...`);
-
-            setTimeout(() => {
-              router.replace("/profile");
-            }, 1500);
+            setMessage(
+              `Successfully linked GitHub account: @${data.github_username}! Redirecting to profile…`
+            );
+            setTimeout(() => router.replace("/profile"), 1500);
           } else {
             setStatus("error");
             setMessage(data.detail || "Failed to link GitHub account to your profile.");
@@ -105,12 +141,15 @@ function GitHubCallbackContent() {
       } catch (err) {
         console.error("GitHub callback exchange failed", err);
         setStatus("error");
-        setMessage("Connection timeout while contacting the authentication gateway.");
+        setMessage(
+          "Could not reach the server. It may still be starting up — please wait 30 s and try signing in again."
+        );
       }
     };
 
     processCallback();
-  }, [searchParams, router, apiBase]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div className="min-h-screen bg-bg flex flex-col items-center justify-center font-sans px-6 text-text overflow-hidden relative transition-colors duration-200">
@@ -137,7 +176,10 @@ function GitHubCallbackContent() {
         <div className="flex justify-center">
           <div className="relative">
             <div className="w-20 h-20 bg-bg-raised border border-border rounded-3xl flex items-center justify-center text-text relative shadow-sm">
-              <IconBrandGithub size={40} className={status === "loading" ? "animate-pulse text-accent" : "text-text"} />
+              <IconBrandGithub
+                size={40}
+                className={status === "loading" ? "animate-pulse text-accent" : "text-text"}
+              />
             </div>
 
             {status === "loading" && (
@@ -145,13 +187,11 @@ function GitHubCallbackContent() {
                 <Loader2 className="animate-spin" size={16} />
               </div>
             )}
-
             {status === "success" && (
               <div className="absolute -bottom-2 -right-2 w-8 h-8 bg-bg border border-emerald-500/30 rounded-xl flex items-center justify-center text-emerald-500 shadow-sm">
                 <CheckCircle2 size={18} />
               </div>
             )}
-
             {status === "error" && (
               <div className="absolute -bottom-2 -right-2 w-8 h-8 bg-bg border border-red-500/30 rounded-xl flex items-center justify-center text-red-500 shadow-sm">
                 <AlertTriangle size={18} />
@@ -170,22 +210,45 @@ function GitHubCallbackContent() {
               ? "VERIFICATION COMPLETE"
               : "AUTHENTICATION ERROR"}
           </h2>
-          <p className="text-sm font-semibold leading-relaxed text-text">
-            {message}
-          </p>
+          <p className="text-sm font-semibold leading-relaxed text-text">{message}</p>
         </div>
 
+        {/* Animated loading bar */}
+        {status === "loading" && (
+          <div className="w-full h-1 bg-border rounded-full overflow-hidden">
+            <div
+              className="h-full rounded-full"
+              style={{
+                background: "linear-gradient(90deg, var(--accent), var(--accent-soft))",
+                animation: "ghprogress 2.5s ease-in-out infinite",
+                width: "40%",
+              }}
+            />
+          </div>
+        )}
+
         {status === "error" && (
-          <div className="pt-2">
+          <div className="pt-2 space-y-3">
             <button
               onClick={() => router.push(isLoginFlow ? "/auth/login" : "/profile")}
               className="w-full py-3.5 bg-accent hover:bg-accent-hover text-bg-surface rounded-xl font-bold text-xs uppercase tracking-widest transition-all shadow-sm"
             >
               {isLoginFlow ? "Return to Sign In" : "Return to Profile"}
             </button>
+            <p className="text-[10px] text-text-muted font-medium">
+              If the error persists, the server may need ~30 s to wake up. Try again after a short wait.
+            </p>
           </div>
         )}
       </motion.div>
+
+      <style jsx global>{`
+        @keyframes ghprogress {
+          0%   { transform: translateX(-100%); }
+          50%  { transform: translateX(150%); }
+          100% { transform: translateX(350%); }
+        }
+      `}</style>
     </div>
   );
 }
@@ -202,7 +265,7 @@ export default function GitHubCallbackPage() {
               </div>
             </div>
             <p className="text-sm font-semibold text-text-muted">
-              Initializing GitHub authentication...
+              Initializing GitHub authentication…
             </p>
           </div>
         </div>
