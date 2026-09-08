@@ -101,10 +101,25 @@ export default function SignupPage() {
 
   const handleOAuthLogin = useCallback(async (provider: "google" | "github") => {
     setOauthLoading(provider);
-    const callbackUrl = `${window.location.origin}/github-callback`;
-    const oauthUrl = provider === "github"
-      ? `${apiBase}/auth/github/login?redirect_uri=${encodeURIComponent(callbackUrl)}`
-      : `${apiBase}/auth/google/login`;
+
+    if (provider === "github") {
+      // Build GitHub OAuth URL client-side — no Render cold-start delay
+      const githubClientId =
+        process.env.NEXT_PUBLIC_GITHUB_CLIENT_ID || "Ov23liBmLHUa5LRHPnZG";
+      const callbackUrl = `${window.location.origin}/github-callback`;
+      const params = new URLSearchParams({
+        client_id: githubClientId,
+        redirect_uri: callbackUrl,
+        scope: "read:user user:email repo",
+        state: "login",
+        allow_signup: "true",
+      });
+      window.location.href = `https://github.com/login/oauth/authorize?${params.toString()}`;
+      return;
+    }
+
+    // Google: needs backend redirect — wake the Render dyno first
+    const googleUrl = `${apiBase}/auth/google/login`;
     try {
       const baseUrl = rawApiUrl.replace(/\/api\/v1$/, "");
       await Promise.race([
@@ -114,7 +129,7 @@ export default function SignupPage() {
     } catch {
       // ignore
     } finally {
-      window.location.href = oauthUrl;
+      window.location.href = googleUrl;
     }
   }, [apiBase, rawApiUrl]);
 

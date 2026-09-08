@@ -82,31 +82,47 @@ export default function LoginPage() {
     : `${rawApiUrl}/api/v1`;
 
   /**
-   * Wake up the Render backend before redirecting to OAuth.
-   * Render free tier spins down after inactivity. Without this,
-   * users see Render's raw "SERVICE WAKING UP" page instead of
-   * Google/GitHub's OAuth consent screen.
+   * GitHub OAuth: Build the GitHub authorization URL directly in the browser.
+   * This avoids hitting the Render backend (which may be sleeping) before
+   * GitHub's consent screen — the backend is only contacted AFTER GitHub
+   * redirects back with the code.
+   *
+   * Google OAuth: Still needs the backend redirect (server-side secret), so
+   * we ping the health endpoint first to wake the Render dyno.
    */
   const handleOAuthLogin = useCallback(async (provider: "google" | "github") => {
     setOauthLoading(provider);
-    const callbackUrl = `${window.location.origin}/github-callback`;
-    const oauthUrl = provider === "github"
-      ? `${apiBase}/auth/github/login?redirect_uri=${encodeURIComponent(callbackUrl)}`
-      : `${apiBase}/auth/google/login`;
+
+    if (provider === "github") {
+      // Build GitHub OAuth URL client-side — no Render cold-start delay
+      const githubClientId =
+        process.env.NEXT_PUBLIC_GITHUB_CLIENT_ID || "Ov23liBmLHUa5LRHPnZG";
+      const callbackUrl = `${window.location.origin}/github-callback`;
+      const params = new URLSearchParams({
+        client_id: githubClientId,
+        redirect_uri: callbackUrl,
+        scope: "read:user user:email repo",
+        state: "login",
+        allow_signup: "true",
+      });
+      window.location.href = `https://github.com/login/oauth/authorize?${params.toString()}`;
+      return;
+    }
+
+    // Google: needs backend redirect — wake the Render dyno first
+    const googleUrl = `${apiBase}/auth/google/login`;
     try {
-      // Ping the health endpoint — this wakes up the Render dyno.
-      // We allow up to 15 s for cold start, then redirect anyway.
       const baseUrl = rawApiUrl.replace(/\/api\/v1$/, "");
       await Promise.race([
         fetch(`${baseUrl}/health`, { method: "GET", mode: "no-cors" }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 15000)),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("timeout")), 15000)
+        ),
       ]);
     } catch {
-      // Either timed out or health check failed — redirect anyway.
-      // The dyno should be awake enough by now.
+      // Timed out or health check failed — redirect anyway.
     } finally {
-      // Redirect to OAuth — service should be awake now.
-      window.location.href = oauthUrl;
+      window.location.href = googleUrl;
     }
   }, [apiBase, rawApiUrl]);
 
