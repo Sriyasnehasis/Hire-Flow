@@ -89,7 +89,10 @@ export default function LoginPage() {
    */
   const handleOAuthLogin = useCallback(async (provider: "google" | "github") => {
     setOauthLoading(provider);
-    const oauthUrl = `${apiBase}/auth/${provider}/login`;
+    const callbackUrl = `${window.location.origin}/github-callback`;
+    const oauthUrl = provider === "github"
+      ? `${apiBase}/auth/github/login?redirect_uri=${encodeURIComponent(callbackUrl)}`
+      : `${apiBase}/auth/google/login`;
     try {
       // Ping the health endpoint — this wakes up the Render dyno.
       // We allow up to 15 s for cold start, then redirect anyway.

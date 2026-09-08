@@ -296,10 +296,14 @@ def _oauth_success_redirect(user: User) -> RedirectResponse:
     return RedirectResponse(f"{FRONTEND_URL}/auth/oauth-callback?{params}")
 
 
-async def _process_github_code(code: str, db: Session) -> User:
+async def _process_github_code(code: str, db: Session, redirect_uri: Optional[str] = None) -> User:
     client_id = os.getenv("GITHUB_CLIENT_ID") or CLIENT_ID
     client_secret = os.getenv("GITHUB_CLIENT_SECRET") or CLIENT_SECRET
-    redirect_uri = os.getenv("GITHUB_REDIRECT_URI", "http://localhost:3000/github-callback")
+    target_redirect = (
+        redirect_uri
+        or os.getenv("GITHUB_REDIRECT_URI")
+        or "https://careerzene.vercel.app/github-callback"
+    )
 
     if not client_id or not client_secret:
         raise HTTPException(
@@ -313,8 +317,8 @@ async def _process_github_code(code: str, db: Session) -> User:
             "client_secret": client_secret,
             "code": code,
         }
-        if redirect_uri:
-            token_payload["redirect_uri"] = redirect_uri
+        if target_redirect:
+            token_payload["redirect_uri"] = target_redirect
 
         token_res = await client.post(
             "https://github.com/login/oauth/access_token",
@@ -431,10 +435,14 @@ async def _process_github_code(code: str, db: Session) -> User:
 
 
 @router.get("/github/login")
-async def github_login(state: Optional[str] = "login"):
+async def github_login(state: Optional[str] = "login", redirect_uri: Optional[str] = None):
     """Step 1: Send user to GitHub to ask for authorization."""
     client_id = os.getenv("GITHUB_CLIENT_ID") or CLIENT_ID
-    redirect_uri = os.getenv("GITHUB_REDIRECT_URI", "http://localhost:3000/github-callback")
+    target_redirect = (
+        redirect_uri
+        or os.getenv("GITHUB_REDIRECT_URI")
+        or "https://careerzene.vercel.app/github-callback"
+    )
 
     if not client_id:
         raise HTTPException(
@@ -444,7 +452,7 @@ async def github_login(state: Optional[str] = "login"):
 
     params = {
         "client_id": client_id,
-        "redirect_uri": redirect_uri,
+        "redirect_uri": target_redirect,
         "scope": "read:user user:email repo",
         "state": state or "login",
         "allow_signup": "true",
@@ -461,6 +469,7 @@ async def github_callback(code: str, db: Session = Depends(get_db)):
 
 class GitHubDirectLoginRequest(BaseModel):
     code: str
+    redirect_uri: Optional[str] = None
 
 
 @router.post("/github/direct-login")
@@ -469,7 +478,7 @@ async def github_direct_login(
     db: Session = Depends(get_db)
 ):
     """Frontend-mediated direct login/signup with GitHub code."""
-    user = await _process_github_code(payload.code, db)
+    user = await _process_github_code(payload.code, db, redirect_uri=payload.redirect_uri)
     access_token = security_service.create_access_token({"sub": str(user.id)})
     refresh_token = security_service.create_refresh_token({"sub": str(user.id)})
     return {
