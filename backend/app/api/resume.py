@@ -97,6 +97,7 @@ class ResumeBuildRequest(BaseModel):
 class ResumeUpdateRequest(BaseModel):
     title: Optional[str] = None
     summary: Optional[str] = None
+    template: Optional[str] = None
     skills: Optional[List[str]] = None
     education: Optional[List[Dict[str, Any]]] = None
     experience: Optional[List[Dict[str, Any]]] = None
@@ -407,6 +408,8 @@ async def update_resume(
             resume.title = request.title
         if request.summary:
             resume.summary = request.summary
+        if request.template:
+            resume.template_id = request.template
         if request.skills is not None:
             resume.parsed_skills = json.dumps(request.skills)
         if request.education is not None:
@@ -1113,3 +1116,87 @@ Rules:
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=500, detail=f"Failed to parse LinkedIn text: {str(e)}")
+
+
+# ── JD Tailor ─────────────────────────────────────────────────────────
+
+class TailorRequest(BaseModel):
+    job_description: str
+
+
+@router.post("/{resume_id}/tailor")
+async def tailor_resume_to_jd(
+    resume_id: int,
+    request: TailorRequest,
+    current_user_id: int = Depends(security_service.get_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """
+    Tailor a resume to a specific job description.
+    Extracts keywords from the JD, rewrites experience bullets to mirror JD language,
+    suggests missing skills, and returns a JD Match Score.
+    Does NOT auto-save — the user reviews and accepts changes on the frontend.
+    """
+    resume = db.query(Resume).filter(
+        Resume.id == resume_id,
+        Resume.user_id == current_user_id
+    ).first()
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+
+    # Gather current resume content
+    current_skills = json.loads(resume.parsed_skills or "[]")
+    current_experience = json.loads(resume.parsed_experience or "[]")
+    current_summary = resume.summary or ""
+
+    prompt = f"""You are a professional resume consultant. A user wants to tailor their resume to a specific job description.
+
+## Current Resume
+**Summary:** {current_summary}
+
+**Skills:** {', '.join(current_skills)}
+
+**Experience:**
+{json.dumps(current_experience, indent=2)}
+
+## Target Job Description
+{request.job_description}
+
+## Instructions
+Analyze the job description and the resume, then return a JSON object with:
+
+1. "rewritten_experience": An array of objects matching the structure of the experience above, with the "description" field rewritten to better mirror the JD's language and highlight relevant achievements. Keep position, company, and dates unchanged.
+
+2. "rewritten_summary": A rewritten professional summary (2-3 sentences) that aligns with the JD.
+
+3. "suggested_skills": An array of skill strings that appear in the JD but are missing from the resume. Only suggest skills that are genuinely relevant.
+
+4. "missing_keywords": An array of important keywords/phrases from the JD that don't appear anywhere in the resume.
+
+5. "jd_match_score": A number from 0-100 representing how well the ORIGINAL resume matches the JD (before your rewrites).
+
+6. "jd_match_score_after": A number from 0-100 representing how well the resume would match after applying your suggested rewrites.
+
+Return ONLY valid JSON, no markdown fences or explanation.
+"""
+
+    try:
+        response = await ai_service.call_ai(prompt)
+        
+        # Parse AI response
+        result = json.loads(response)
+        
+        return {
+            "rewritten_experience": result.get("rewritten_experience", current_experience),
+            "rewritten_summary": result.get("rewritten_summary", current_summary),
+            "suggested_skills": result.get("suggested_skills", []),
+            "missing_keywords": result.get("missing_keywords", []),
+            "jd_match_score": result.get("jd_match_score", 0),
+            "jd_match_score_after": result.get("jd_match_score_after", 0),
+        }
+        
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=500, detail="AI returned invalid response format")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to tailor resume: {str(e)}")
+

@@ -45,6 +45,12 @@ def generate_pdf_resume(resume) -> bytes:
         title_align = 0  # Left aligned
         has_border = False
         title_size = 20
+    elif template == "executive":
+        primary_color = "#d97706"  # gold/amber
+        secondary_color = "#1e293b"
+        title_align = 0  # Left aligned
+        has_border = True
+        title_size = 26
     elif template == "professional":
         primary_color = "#1e3a8a"  # deep navy blue
         secondary_color = "#4b5563"

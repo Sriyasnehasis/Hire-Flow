@@ -1,5 +1,6 @@
 import httpx
 import os
+import asyncio
 import io
 import sys
 from typing import Optional
@@ -270,10 +271,11 @@ def get_me(
     return user
 
 
-# ==================== GITHUB OAUTH AUTH (EXISTING) ====================
+# ==================== GITHUB & GOOGLE OAUTH ====================
 
 CLIENT_ID = os.getenv("GITHUB_CLIENT_ID")
 CLIENT_SECRET = os.getenv("GITHUB_CLIENT_SECRET")
+GITHUB_REDIRECT_URI = os.getenv("GITHUB_REDIRECT_URI", "http://localhost:3000/github-callback")
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET")
 GOOGLE_REDIRECT_URI = os.getenv(
@@ -294,52 +296,66 @@ def _oauth_success_redirect(user: User) -> RedirectResponse:
     return RedirectResponse(f"{FRONTEND_URL}/auth/oauth-callback?{params}")
 
 
-@router.get("/github/login")
-async def github_login():
-    """Step 1: Send user to GitHub to ask for permission"""
-    return RedirectResponse(
-        f"https://github.com/login/oauth/authorize?client_id={CLIENT_ID}&scope=repo"
-    )
+async def _process_github_code(code: str, db: Session) -> User:
+    client_id = os.getenv("GITHUB_CLIENT_ID") or CLIENT_ID
+    client_secret = os.getenv("GITHUB_CLIENT_SECRET") or CLIENT_SECRET
+    redirect_uri = os.getenv("GITHUB_REDIRECT_URI", "http://localhost:3000/github-callback")
 
+    if not client_id or not client_secret:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="GitHub OAuth credentials are not configured",
+        )
 
-@router.get("/github/callback")
-async def github_callback(code: str, db: Session = Depends(get_db)):
-    """Step 2: Exchange code for token, create/login user, then redirect to frontend."""
     async with httpx.AsyncClient() as client:
-        response = await client.post(
+        token_payload = {
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "code": code,
+        }
+        if redirect_uri:
+            token_payload["redirect_uri"] = redirect_uri
+
+        token_res = await client.post(
             "https://github.com/login/oauth/access_token",
-            data={
-                "client_id": CLIENT_ID,
-                "client_secret": CLIENT_SECRET,
-                "code": code,
-            },
+            data=token_payload,
             headers={"Accept": "application/json"},
         )
-        token_data = response.json()
+        token_data = token_res.json()
         access_token = token_data.get("access_token")
 
         if not access_token:
+            err_desc = (
+                token_data.get("error_description")
+                or token_data.get("error")
+                or "Failed to retrieve GitHub access token"
+            )
+            print(f"[GitHub OAuth] Token exchange error: {token_data}")
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Failed to retrieve GitHub access token",
+                detail=f"GitHub token exchange error: {err_desc}",
             )
 
-        user_res = await client.get(
-            "https://api.github.com/user",
-            headers={"Authorization": f"token {access_token}"},
-        )
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/json",
+            "User-Agent": "CareerZene-App",
+        }
+        user_res = await client.get("https://api.github.com/user", headers=headers)
         if not user_res.is_success:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Failed to fetch GitHub profile",
             )
         profile = user_res.json()
+        github_id = str(profile.get("id"))
+        github_username = profile.get("login")
 
+        # Fetch verified primary email
         email = profile.get("email")
         if not email:
             emails_res = await client.get(
-                "https://api.github.com/user/emails",
-                headers={"Authorization": f"token {access_token}"},
+                "https://api.github.com/user/emails", headers=headers
             )
             if emails_res.is_success:
                 emails = emails_res.json()
@@ -351,35 +367,124 @@ async def github_callback(code: str, db: Session = Depends(get_db)):
                 email = (primary or fallback or {}).get("email")
 
         if not email:
-            login = profile.get("login", "github-user")
+            login = profile.get("login", f"user-{github_id}")
             email = f"{login}@users.noreply.github.com"
 
-        user = db.query(User).filter(User.email == email).first()
+        # Lookup existing user by github_id first, then email
+        user = None
+        if github_id:
+            user = db.query(User).filter(User.github_id == github_id).first()
+        if not user:
+            user = db.query(User).filter(User.email == email).first()
+
+        full_name = profile.get("name") or github_username or "CareerZene User"
+        avatar_url = profile.get("avatar_url")
+        html_url = profile.get("html_url") or f"https://github.com/{github_username}"
+        bio = profile.get("bio")
 
         if not user:
             user = User(
                 email=email,
-                full_name=profile.get("name") or profile.get("login"),
-                username=profile.get("login"),
-                access_token=access_token,
-                profile_pic_url=profile.get("avatar_url"),
+                full_name=full_name,
+                username=github_username,
+                github_id=github_id,
+                github_username=github_username,
+                github_access_token=access_token,
+                github_avatar_url=avatar_url,
+                github_profile_url=html_url,
+                github_bio=bio,
+                profile_pic_url=avatar_url,
                 is_active=True,
+                is_verified=True,
             )
             db.add(user)
         else:
-            user.access_token = access_token
-            if not user.full_name:
-                user.full_name = profile.get("name") or profile.get("login")
+            user.github_id = github_id
+            user.github_username = github_username
+            user.github_access_token = access_token
+            user.github_avatar_url = avatar_url
+            user.github_profile_url = html_url
+            if bio and not user.bio:
+                user.bio = bio
             if not user.profile_pic_url:
-                user.profile_pic_url = profile.get("avatar_url")
+                user.profile_pic_url = avatar_url
+            if not user.full_name:
+                user.full_name = full_name
+            user.is_verified = True
 
         db.commit()
         db.refresh(user)
+
         try:
             seed_initial_user_data(db, user.id)
         except Exception as seed_err:
             print(f"[OAuth Seed Error] {seed_err}")
-        return _oauth_success_redirect(user)
+
+        # Background sync of repos/languages
+        try:
+            from app.services.github_service import GitHubDataService
+            asyncio.create_task(GitHubDataService.sync_github_data(user, db))
+        except Exception as sync_err:
+            print(f"[OAuth GitHub Sync Warning] {sync_err}")
+
+        return user
+
+
+@router.get("/github/login")
+async def github_login(state: Optional[str] = "login"):
+    """Step 1: Send user to GitHub to ask for authorization."""
+    client_id = os.getenv("GITHUB_CLIENT_ID") or CLIENT_ID
+    redirect_uri = os.getenv("GITHUB_REDIRECT_URI", "http://localhost:3000/github-callback")
+
+    if not client_id:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="GitHub OAuth is not configured",
+        )
+
+    params = {
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "scope": "read:user user:email repo",
+        "state": state or "login",
+        "allow_signup": "true",
+    }
+    return RedirectResponse(f"https://github.com/login/oauth/authorize?{urlencode(params)}")
+
+
+@router.get("/github/callback")
+async def github_callback(code: str, db: Session = Depends(get_db)):
+    """Direct backend callback handler: exchange code and redirect to frontend with JWT."""
+    user = await _process_github_code(code, db)
+    return _oauth_success_redirect(user)
+
+
+class GitHubDirectLoginRequest(BaseModel):
+    code: str
+
+
+@router.post("/github/direct-login")
+async def github_direct_login(
+    payload: GitHubDirectLoginRequest,
+    db: Session = Depends(get_db)
+):
+    """Frontend-mediated direct login/signup with GitHub code."""
+    user = await _process_github_code(payload.code, db)
+    access_token = security_service.create_access_token({"sub": str(user.id)})
+    refresh_token = security_service.create_refresh_token({"sub": str(user.id)})
+    return {
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        "token_type": "bearer",
+        "user": {
+            "id": user.id,
+            "email": user.email,
+            "full_name": user.full_name,
+            "profession": user.profession,
+            "profile_pic_url": user.profile_pic_url,
+            "github_username": user.github_username,
+        },
+    }
 
 
 @router.get("/google/login")

@@ -8,6 +8,7 @@ import { ATSGauge } from "@/components/ATSGauge";
 import { ResumeCard } from "@/components/ResumeCard";
 import { toast } from "react-hot-toast";
 import { useRouter } from "next/navigation";
+import TemplateRenderer, { TEMPLATE_META } from "@/components/Resume/TemplateRenderer";
 
 export default function ResumePage() {
   const router = useRouter();
@@ -49,6 +50,12 @@ export default function ResumePage() {
   const [linkedinUrl, setLinkedinUrl] = useState("");
   const [importingLinkedIn, setImportingLinkedIn] = useState(false);
   const [showLinkedInPdfModal, setShowLinkedInPdfModal] = useState(false);
+
+  // JD Tailor States
+  const [jobDescription, setJobDescription] = useState("");
+  const [tailoring, setTailoring] = useState(false);
+  const [tailorResults, setTailorResults] = useState<any | null>(null);
+  const [showTailorModal, setShowTailorModal] = useState(false);
 
   const templates = [
     {
@@ -116,6 +123,18 @@ export default function ResumePage() {
           <div className="w-1/2 h-1.5 bg-[var(--text)] opacity-30 rounded-sm" />
           <div className="w-3/4 h-1 bg-[var(--text)] opacity-15 rounded-sm" />
           <div className="w-2/3 h-1 bg-[var(--text)] opacity-15 rounded-sm" />
+        </div>
+      )
+    },
+    {
+      id: "executive",
+      name: "Executive",
+      desc: "Distinguished header layout with amber accent color. Best for management and leadership roles.",
+      preview: (
+        <div className="w-full h-full flex flex-col gap-1 p-1.5 opacity-80">
+          <div className="w-full h-2.5 bg-[var(--text)] opacity-40 rounded-sm" />
+          <div className="w-5/6 h-1 bg-[var(--text)] opacity-15 rounded-sm" />
+          <div className="w-4/5 h-1 bg-[var(--text)] opacity-15 rounded-sm" />
         </div>
       )
     }
@@ -380,6 +399,7 @@ export default function ResumePage() {
         body: JSON.stringify({
           title: selectedResumeDetails.title,
           summary: selectedResumeDetails.summary,
+          template: selectedResumeDetails.template,
           skills: selectedResumeDetails.parsed_data?.skills,
           education: selectedResumeDetails.parsed_data?.education,
           experience: selectedResumeDetails.parsed_data?.experience,
@@ -411,6 +431,90 @@ export default function ResumePage() {
     } finally {
       setSavingEdits(false);
     }
+  };
+
+  const handleSaveTemplateChoice = async (templateId: string) => {
+    if (!selectedResumeDetails) return;
+    const token = localStorage.getItem("token");
+    try {
+      await fetch(`${apiBase}/resumes/${selectedResumeDetails.id}`, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          template: templateId
+        })
+      });
+      toast.success(`Switched style to ${templateId}`);
+    } catch (err) {
+      console.error("Failed to auto-save template choice", err);
+    }
+  };
+
+  const handleTailorResume = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!jobDescription.trim() || !selectedResumeDetails) return;
+
+    setTailoring(true);
+    const tailorToast = toast.loading("Analyzing and tailoring resume to JD...");
+    const token = localStorage.getItem("token");
+
+    try {
+      const res = await fetch(`${apiBase}/resumes/${selectedResumeDetails.id}/tailor`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          job_description: jobDescription
+        })
+      });
+
+      if (res.status === 401) {
+        localStorage.removeItem("token");
+        localStorage.removeItem("user");
+        router.push("/auth/login");
+        toast.error("Session expired. Please log in again.", { id: tailorToast });
+        return;
+      }
+
+      if (res.ok) {
+        const data = await res.json();
+        setTailorResults(data);
+        setShowTailorModal(true);
+        toast.success("Resume tailored! Review suggestions and match score changes.", { id: tailorToast });
+      } else {
+        const errorData = await res.json().catch(() => ({}));
+        const errorMsg = errorData.detail || "Failed to tailor resume.";
+        toast.error(`Tailor failed: ${errorMsg}`, { id: tailorToast });
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error("Network error tailoring resume.", { id: tailorToast });
+    } finally {
+      setTailoring(false);
+    }
+  };
+
+  const handleApplyTailoredChanges = () => {
+    if (!tailorResults || !selectedResumeDetails) return;
+
+    setSelectedResumeDetails((prev: any) => ({
+      ...prev,
+      summary: tailorResults.rewritten_summary,
+      parsed_data: {
+        ...prev.parsed_data,
+        experience: tailorResults.rewritten_experience,
+        skills: [...new Set([...(prev.parsed_data?.skills || []), ...(tailorResults.suggested_skills || [])])]
+      }
+    }));
+
+    setAtsScore(tailorResults.jd_match_score_after);
+    setShowTailorModal(false);
+    toast.success("Suggestions applied locally! Remember to save changes.");
   };
 
   const handleExportResume = async (format: "pdf" | "docx") => {
@@ -1151,225 +1255,74 @@ export default function ResumePage() {
                     )}
 
                     {/* Right Column: Live Styled Preview */}
-                    <div className="bg-bg-surface border border-border rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition-shadow">
-                      {/* Top Styling Accent Stripe */}
-                    <div className={`h-2 w-full ${
-                      selectedResumeDetails.template === 'professional' ? 'bg-[#5B6B61]' :
-                      selectedResumeDetails.template === 'modern' ? 'bg-[#C2762E]' :
-                      selectedResumeDetails.template === 'creative' ? 'bg-[#3F6B5B]' :
-                      'bg-text'
-                    }`} />
-
-                    <div className="p-8 md:p-12 space-y-10">
-                      {/* Document Header */}
-                      <div className="flex flex-col md:flex-row md:items-start justify-between gap-6 pb-8 border-b border-border/60">
-                        <div className="space-y-2">
-                          <h2 className="text-3xl font-display font-black tracking-tight text-text">
-                            {selectedResumeDetails.title || selectedResumeDetails.filename}
-                          </h2>
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-text-muted font-medium">
-                            <span className="flex items-center gap-1.5">
-                              <FileText size={14} />
-                              {selectedResumeDetails.filename}
-                            </span>
-                            <span className="w-1.5 h-1.5 rounded-full bg-border" />
-                            <span>Uploaded {new Date(selectedResumeDetails.uploaded_at).toLocaleDateString()}</span>
-                            {selectedResumeDetails.version && (
-                              <>
-                                <span className="w-1.5 h-1.5 rounded-full bg-border" />
-                                <span className="px-2 py-0.5 bg-accent-soft text-accent rounded-md text-[10px] font-bold">
-                                  v{selectedResumeDetails.version}
-                                </span>
-                              </>
-                            )}
-                            {selectedResumeDetails.template && (
-                              <>
-                                <span className="w-1.5 h-1.5 rounded-full bg-border" />
-                                <span className="capitalize">Style: {selectedResumeDetails.template}</span>
-                              </>
-                            )}
-                          </div>
+                    <div className="bg-bg-surface border border-border rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition-shadow flex flex-col">
+                      <div className="flex items-center justify-between p-6 border-b border-border/60 bg-bg-raised/20">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">Template Preview</span>
+                          <span className="px-2 py-0.5 bg-accent-soft text-accent rounded-md text-[9px] font-bold uppercase tracking-wider">{selectedResumeDetails.template || "professional"}</span>
                         </div>
-
-                        {/* Direct Blob Exports */}
                         <div className="flex items-center gap-2">
                           <button 
                             onClick={() => setIsEditing(!isEditing)}
-                            className="px-4 py-2 bg-accent text-bg-surface hover:brightness-110 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all flex items-center gap-2 shadow-sm"
+                            className="px-3.5 py-1.5 bg-accent text-bg-surface hover:brightness-110 rounded-lg text-[9px] font-bold uppercase tracking-wider transition-all shadow-sm"
                           >
-                            <span>{isEditing ? "Close Editor" : "Edit Resume"}</span>
+                            {isEditing ? "Close Editor" : "Open Editor"}
                           </button>
                           <button 
                             onClick={() => handleExportResume("pdf")}
-                            className="px-4 py-2 border border-border hover:border-accent hover:text-accent rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all bg-bg-raised flex items-center gap-2 shadow-sm"
+                            className="px-3.5 py-1.5 border border-border hover:border-accent hover:text-accent rounded-lg text-[9px] font-bold uppercase tracking-wider transition-all bg-bg-raised flex items-center gap-1.5 shadow-sm"
                           >
-                            <Download size={12} />
+                            <Download size={10} />
                             <span>PDF</span>
                           </button>
                           <button 
                             onClick={() => handleExportResume("docx")}
-                            className="px-4 py-2 border border-border hover:border-accent hover:text-accent rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all bg-bg-raised flex items-center gap-2 shadow-sm"
+                            className="px-3.5 py-1.5 border border-border hover:border-accent hover:text-accent rounded-lg text-[9px] font-bold uppercase tracking-wider transition-all bg-bg-raised flex items-center gap-1.5 shadow-sm"
                           >
-                            <Download size={12} />
+                            <Download size={10} />
                             <span>DOCX</span>
                           </button>
                         </div>
                       </div>
 
-                      {/* Summary Section */}
-                      {selectedResumeDetails.summary && (
-                        <div className="space-y-3">
-                          <div className="flex items-center justify-between">
-                            <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">Professional Summary</h3>
-                            {selectedResumeDetails.version > 1 && (
-                              <span className="flex items-center gap-1 text-[9px] font-bold text-accent uppercase tracking-wider bg-accent-soft px-2.5 py-1 rounded-lg">
-                                <Sparkles size={10} className="sparkle-icon" /> AI Optimized
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-sm text-text leading-relaxed font-medium bg-bg-raised/40 p-5 rounded-xl border border-border/40">
-                            {selectedResumeDetails.summary}
-                          </p>
-                        </div>
-                      )}
+                      {/* Template Selector Bar */}
+                      <div className="flex items-center gap-2 px-6 py-3 bg-bg-raised/10 border-b border-border/40 overflow-x-auto whitespace-nowrap scrollbar-none">
+                        {TEMPLATE_META.map((t) => (
+                          <button
+                            key={t.id}
+                            onClick={() => {
+                              setSelectedResumeDetails((prev: any) => ({ ...prev, template: t.id }));
+                              handleSaveTemplateChoice(t.id);
+                            }}
+                            className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all border ${
+                              selectedResumeDetails.template === t.id
+                                ? "bg-accent-soft/30 border-accent text-accent"
+                                : "bg-bg-raised/40 border-border text-text-muted hover:text-text"
+                            }`}
+                          >
+                            {t.name}
+                          </button>
+                        ))}
+                      </div>
 
-                      {/* Skills Section */}
-                      {selectedResumeDetails.parsed_data?.skills && selectedResumeDetails.parsed_data.skills.length > 0 && (
-                        <div className="space-y-4">
-                          <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">Skills & Core Competencies</h3>
-                          <div className="flex flex-wrap gap-2.5">
-                            {selectedResumeDetails.parsed_data.skills.map((skill: string, index: number) => {
-                              const isNew = newlyAddedSkills.some(ns => ns.toLowerCase() === skill.toLowerCase());
-                              return (
-                                <span 
-                                  key={index} 
-                                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
-                                    isNew 
-                                      ? "skill-highlight-new" 
-                                      : "bg-bg-raised/50 border-border text-text hover:border-accent/40"
-                                  }`}
-                                >
-                                  {isNew && <Sparkles size={10} className="sparkle-icon inline" />}
-                                  {skill}
-                                </span>
-                              );
-                            })}
-                          </div>
+                      {/* Scale wrapper for preview */}
+                      <div className="p-8 flex justify-center bg-bg-raised/10 overflow-y-auto max-h-[800px] border-b border-border/30">
+                        <div className="shadow-2xl border border-border/80 rounded bg-white overflow-hidden" style={{ minWidth: 794 }}>
+                          <TemplateRenderer
+                            templateId={selectedResumeDetails.template || "professional"}
+                            data={{
+                              title: selectedResumeDetails.title || selectedResumeDetails.filename || "Professional Resume",
+                              summary: selectedResumeDetails.summary || "",
+                              skills: selectedResumeDetails.parsed_data?.skills || [],
+                              experience: selectedResumeDetails.parsed_data?.experience || [],
+                              education: selectedResumeDetails.parsed_data?.education || [],
+                              projects: selectedResumeDetails.parsed_data?.projects || [],
+                              certifications: selectedResumeDetails.parsed_data?.certifications || [],
+                            }}
+                          />
                         </div>
-                      )}
-
-                      {/* Experience Section */}
-                      {selectedResumeDetails.parsed_data?.experience && selectedResumeDetails.parsed_data.experience.length > 0 && (
-                        <div className="space-y-6">
-                          <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">Professional Experience</h3>
-                          <div className="relative border-l border-border/60 pl-6 ml-3 space-y-8">
-                            {selectedResumeDetails.parsed_data.experience.map((exp: any, index: number) => (
-                              <div key={index} className="relative group/timeline">
-                                {/* Bullet */}
-                                <div className="absolute -left-[31px] top-1.5 w-4 h-4 rounded-full bg-bg-surface border-2 border-accent flex items-center justify-center group-hover/timeline:scale-125 transition-transform" />
-                                
-                                <div className="space-y-2">
-                                  <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-1">
-                                    <h4 className="text-sm font-black text-text uppercase tracking-tight">
-                                      {exp.position || "Position"}
-                                    </h4>
-                                    <span className="text-[9px] font-black uppercase tracking-widest text-accent bg-accent-soft px-2 py-0.5 rounded">
-                                      {exp.start_date || "Start"} — {exp.is_current ? "Present" : (exp.end_date || "End")}
-                                    </span>
-                                  </div>
-                                  <p className="text-[10px] font-black text-text-muted tracking-wide uppercase">
-                                    {exp.company || "Company"}
-                                  </p>
-                                  {exp.description && (
-                                    <p className="text-xs text-text leading-relaxed font-medium mt-2 whitespace-pre-line bg-bg-raised/20 p-4 rounded-xl border border-border/30">
-                                      {exp.description}
-                                    </p>
-                                  )}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Projects Section */}
-                      {selectedResumeDetails.parsed_data?.projects && selectedResumeDetails.parsed_data.projects.length > 0 && (
-                        <div className="space-y-6">
-                          <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">Key Projects</h3>
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                            {selectedResumeDetails.parsed_data.projects.map((proj: any, index: number) => (
-                              <div key={index} className="bg-bg-raised/30 border border-border/50 rounded-xl p-6 hover:border-accent/40 transition-colors flex flex-col justify-between space-y-4">
-                                <div className="space-y-2">
-                                  <div className="flex items-start justify-between gap-4">
-                                    <h4 className="text-xs font-black text-text uppercase tracking-wider">{proj.title || "Project"}</h4>
-                                    {proj.link && (
-                                      <a 
-                                        href={proj.link} 
-                                        target="_blank" 
-                                        rel="noopener noreferrer" 
-                                        className="text-[9px] font-bold text-accent hover:underline uppercase tracking-wider"
-                                      >
-                                        View Code
-                                      </a>
-                                    )}
-                                  </div>
-                                  <p className="text-xs text-text-muted leading-relaxed font-medium">{proj.description}</p>
-                                </div>
-                                {proj.technologies && proj.technologies.length > 0 && (
-                                  <div className="flex flex-wrap gap-1.5 pt-2 border-t border-border/30">
-                                    {proj.technologies.map((t: string, idx: number) => (
-                                      <span key={idx} className="px-2 py-0.5 bg-bg-raised/70 border border-border/40 text-[9px] text-text-muted rounded-md uppercase font-bold tracking-tight">
-                                        {t}
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Education Section */}
-                      {selectedResumeDetails.parsed_data?.education && selectedResumeDetails.parsed_data.education.length > 0 && (
-                        <div className="space-y-6">
-                          <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">Education</h3>
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                            {selectedResumeDetails.parsed_data.education.map((edu: any, index: number) => (
-                              <div key={index} className="bg-bg-raised/20 border border-border/40 rounded-xl p-5 space-y-2">
-                                <div className="flex flex-col gap-0.5">
-                                  <h4 className="text-xs font-black text-text uppercase tracking-wider">{edu.degree || "Degree"}</h4>
-                                  <p className="text-[10px] font-black uppercase tracking-wider text-text-muted">{edu.school || "School"}</p>
-                                </div>
-                                <div className="flex items-center justify-between text-[9px] font-black uppercase tracking-widest text-accent pt-1">
-                                  <span>{edu.field_of_study || ""}</span>
-                                  <span>{edu.start_date || ""} — {edu.end_date || ""}</span>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Certifications Section */}
-                      {selectedResumeDetails.parsed_data?.certifications && selectedResumeDetails.parsed_data.certifications.length > 0 && (
-                        <div className="space-y-6">
-                          <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-text-muted">Certifications</h3>
-                          <div className="flex flex-wrap gap-3">
-                            {selectedResumeDetails.parsed_data.certifications.map((cert: any, index: number) => (
-                              <div key={index} className="px-4 py-3 bg-bg-raised/35 border border-border/40 rounded-xl flex items-center gap-3">
-                                <FileText size={14} className="text-accent" />
-                                <div className="flex flex-col">
-                                  <span className="text-xs font-black text-text uppercase tracking-wide">{cert.name || "Certification"}</span>
-                                  <span className="text-[9px] text-text-muted font-bold tracking-tight uppercase">{cert.issuer || ""} • {cert.issue_date || ""}</span>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
+                      </div>
                     </div>
-                  </div>
                   </div>
                 )}
               </div>
@@ -1740,6 +1693,40 @@ export default function ResumePage() {
                              <span>{optimizing ? "Optimizing..." : "Fix with AI"}</span>
                           </button>
                       </div>
+
+                      {/* JD Paste & Tailor Card Section */}
+                      {selectedResumeDetails && (
+                        <div className="border-t border-border/60 pt-6 space-y-4 text-left">
+                          <h4 className="text-[10px] font-black uppercase tracking-widest text-text-muted">Tailor to Job Description</h4>
+                          <form onSubmit={handleTailorResume} className="space-y-3">
+                            <textarea
+                              rows={4}
+                              value={jobDescription}
+                              onChange={(e) => setJobDescription(e.target.value)}
+                              placeholder="Paste the target job description here..."
+                              className="w-full px-3 py-2 bg-bg border border-border rounded-xl text-xs text-text focus:outline-none focus:border-accent resize-none placeholder:text-text-muted/40"
+                              required
+                            />
+                            <button
+                              type="submit"
+                              disabled={tailoring || !jobDescription.trim()}
+                              className="w-full py-3 bg-accent-soft hover:brightness-110 border border-accent/20 rounded-xl text-[10px] font-black uppercase tracking-wider text-accent transition-all flex items-center justify-center gap-2"
+                            >
+                              {tailoring ? (
+                                <>
+                                  <Loader2 className="animate-spin" size={12} />
+                                  <span>Analyzing JD...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Sparkles size={12} />
+                                  <span>Tailor My Resume</span>
+                                </>
+                              )}
+                            </button>
+                          </form>
+                        </div>
+                      )}
                    </motion.div>
                 ) : (
                    <div className="glass-card p-8 text-center text-text-muted h-[400px] flex flex-col items-center justify-center gap-4">
@@ -1751,6 +1738,135 @@ export default function ResumePage() {
           </div>
         </div>
       </div>
+
+      {/* JD Tailor Suggestions Modal */}
+      <AnimatePresence>
+        {showTailorModal && tailorResults && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(0,0,0,0.6)", backdropFilter: "blur(8px)" }}>
+            <motion.div
+              initial={{ scale: 0.95, y: 15, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.95, y: 15, opacity: 0 }}
+              className="w-full max-w-3xl bg-bg-surface rounded-3xl border border-border overflow-hidden shadow-2xl flex flex-col max-h-[85vh]"
+            >
+              <div className="h-1 bg-gradient-to-r from-accent to-accent-soft" />
+              
+              {/* Modal Header */}
+              <div className="flex items-center justify-between p-6 border-b border-border/60 text-left">
+                <div>
+                  <h3 className="text-lg font-black text-text uppercase tracking-wide">Review Tailoring Suggestions</h3>
+                  <p className="text-[11px] text-text-muted mt-0.5">Gemini has optimized your resume for this specific job description.</p>
+                </div>
+                <button onClick={() => setShowTailorModal(false)} className="w-8 h-8 rounded-full bg-bg-raised flex items-center justify-center text-text-muted hover:text-text">✕</button>
+              </div>
+
+              {/* Modal Body */}
+              <div className="p-6 overflow-y-auto space-y-6 flex-1 text-left">
+                {/* Match Score comparison */}
+                <div className="grid grid-cols-2 gap-4 bg-bg-raised/40 p-4 rounded-2xl border border-border/60">
+                  <div className="text-center p-3">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-text-muted mb-1">Current Match Score</p>
+                    <p className="text-3xl font-display font-black text-red-500">{tailorResults.jd_match_score}%</p>
+                  </div>
+                  <div className="text-center p-3 border-l border-border/40">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-text-muted mb-1">Potential Match Score</p>
+                    <p className="text-3xl font-display font-black text-emerald-500">{tailorResults.jd_match_score_after}%</p>
+                  </div>
+                </div>
+
+                {/* Summary Compare */}
+                {tailorResults.rewritten_summary && (
+                  <div className="space-y-2.5">
+                    <h4 className="text-[10px] font-black uppercase tracking-widest text-text-muted">Summary Comparison</h4>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="p-4 rounded-xl border border-border bg-bg-raised/20">
+                        <p className="text-[9px] font-black uppercase tracking-widest text-text-muted mb-1.5">Original Summary</p>
+                        <p className="text-xs text-text-muted leading-relaxed">{selectedResumeDetails?.summary}</p>
+                      </div>
+                      <div className="p-4 rounded-xl border border-accent/30 bg-accent-soft/5">
+                        <p className="text-[9px] font-black uppercase tracking-widest text-accent mb-1.5">Rewritten Summary</p>
+                        <p className="text-xs text-text leading-relaxed">{tailorResults.rewritten_summary}</p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Skills Suggestions */}
+                {tailorResults.suggested_skills?.length > 0 && (
+                  <div className="space-y-2.5">
+                    <h4 className="text-[10px] font-black uppercase tracking-widest text-text-muted">Suggested Skills to Add</h4>
+                    <div className="flex flex-wrap gap-2">
+                      {tailorResults.suggested_skills.map((skill: string, index: number) => (
+                        <span key={index} className="px-2.5 py-1 bg-accent-soft/30 border border-accent/20 text-accent rounded-lg text-xs font-semibold">
+                          + {skill}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Missing Keywords */}
+                {tailorResults.missing_keywords?.length > 0 && (
+                  <div className="space-y-2.5">
+                    <h4 className="text-[10px] font-black uppercase tracking-widest text-text-muted">Missing Job Description Keywords</h4>
+                    <div className="flex flex-wrap gap-2">
+                      {tailorResults.missing_keywords.map((kw: string, index: number) => (
+                        <span key={index} className="px-2.5 py-1 bg-bg-raised border border-border text-text-muted rounded-lg text-xs font-semibold">
+                          {kw}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Experience Changes */}
+                {tailorResults.rewritten_experience?.length > 0 && (
+                  <div className="space-y-3">
+                    <h4 className="text-[10px] font-black uppercase tracking-widest text-text-muted">Optimized Work Bullet Points</h4>
+                    <div className="space-y-3">
+                      {tailorResults.rewritten_experience.map((exp: any, index: number) => {
+                        const origExp = selectedResumeDetails?.parsed_data?.experience?.[index];
+                        if (!origExp || origExp.description === exp.description) return null;
+                        return (
+                          <div key={index} className="border border-border/80 rounded-xl p-4 space-y-3 bg-bg-raised/10">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-black text-text uppercase tracking-wide">{exp.position} at {exp.company}</span>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-left">
+                              <div className="p-3 bg-bg-raised/30 rounded-lg text-text-muted line-through border border-border/40">
+                                {origExp.description}
+                              </div>
+                              <div className="p-3 bg-accent-soft/10 rounded-lg text-text border border-accent/20">
+                                {exp.description}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Modal Footer */}
+              <div className="p-6 border-t border-border/60 bg-bg-raised/20 flex items-center justify-end gap-3">
+                <button
+                  onClick={() => setShowTailorModal(false)}
+                  className="px-5 py-2.5 border border-border hover:border-text rounded-xl text-xs font-black uppercase tracking-wider text-text-muted hover:text-text transition-colors"
+                >
+                  Discard Suggestions
+                </button>
+                <button
+                  onClick={handleApplyTailoredChanges}
+                  className="px-5 py-2.5 bg-accent hover:bg-accent-hover text-bg-surface rounded-xl text-xs font-black uppercase tracking-wider transition-colors shadow-md animate-pulse"
+                >
+                  Apply Suggestions
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </DashboardLayout>
   );
 }
