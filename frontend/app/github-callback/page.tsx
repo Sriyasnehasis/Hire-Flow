@@ -10,25 +10,6 @@ import { motion } from "framer-motion";
 
 const RAW_API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const API_BASE = RAW_API.endsWith("/api/v1") ? RAW_API : `${RAW_API}/api/v1`;
-const BASE_URL = RAW_API.replace(/\/api\/v1$/, "");
-
-/**
- * Ping the Render /health endpoint to wake the dyno.
- * We wait up to 30 s — Render free tier can take 20-25 s to spin up.
- */
-async function wakeBackend(): Promise<void> {
-  try {
-    await Promise.race([
-      fetch(`${BASE_URL}/health`, { method: "GET", mode: "no-cors" }),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("timeout")), 30_000)
-      ),
-    ]);
-  } catch {
-    // If it timed out or errored — proceed anyway, the backend might still
-    // be waking up and may handle the next request after a brief delay.
-  }
-}
 
 // ─── main component ──────────────────────────────────────────────────────────
 
@@ -36,7 +17,7 @@ function GitHubCallbackContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [status, setStatus] = useState<"loading" | "success" | "error">("loading");
-  const [message, setMessage] = useState("Waking up the server — this takes up to 30 s on first load…");
+  const [message, setMessage] = useState("Authenticating session...");
   const [isLoginFlow, setIsLoginFlow] = useState(true);
 
   useEffect(() => {
@@ -57,13 +38,9 @@ function GitHubCallbackContent() {
 
     const processCallback = async () => {
       try {
-        // ── Step 1: Wake the Render dyno ────────────────────────────
-        setMessage("Waking up the server — this takes up to 30 s on first load…");
-        await wakeBackend();
-
         if (isLogin) {
           // ── DIRECT LOGIN / SIGNUP FLOW ─────────────────────────────
-          setMessage("Authenticating with GitHub and initializing session…");
+          setMessage("Authenticating with GitHub...");
 
           const response = await fetch(`${API_BASE}/auth/github/direct-login`, {
             method: "POST",
@@ -78,7 +55,7 @@ function GitHubCallbackContent() {
           try {
             data = await response.json();
           } catch {
-            // Non-JSON body (e.g. Render wake page)
+            // Non-JSON body
           }
 
           if (response.ok && data.access_token) {
@@ -92,7 +69,7 @@ function GitHubCallbackContent() {
 
             setStatus("success");
             setMessage(
-              `Welcome, ${data.user?.full_name || data.user?.github_username || "Professional"}! Redirecting…`
+              `Welcome, ${data.user?.full_name || data.user?.github_username || "User"}! Redirecting…`
             );
             setTimeout(() => {
               if (data.user && !data.user.profession) {
@@ -100,7 +77,7 @@ function GitHubCallbackContent() {
               } else {
                 router.replace("/dashboard");
               }
-            }, 1200);
+            }, 300);
           } else {
             const errMsg =
               data.detail ||

@@ -273,11 +273,18 @@ def get_me(
 
 # ==================== GITHUB & GOOGLE OAUTH ====================
 
-CLIENT_ID = os.getenv("GITHUB_CLIENT_ID")
-CLIENT_SECRET = os.getenv("GITHUB_CLIENT_SECRET")
+DEFAULT_GITHUB_CLIENT_ID = "Ov23liBmLHUa5LRHPnZG"
+DEFAULT_GITHUB_CLIENT_SECRET = "de78832425e2d4597c4f873e6bef3c505185852d"
+
+def get_github_client_id() -> str:
+    return os.getenv("GITHUB_CLIENT_ID") or DEFAULT_GITHUB_CLIENT_ID
+
+def get_github_client_secret() -> str:
+    return os.getenv("GITHUB_CLIENT_SECRET") or DEFAULT_GITHUB_CLIENT_SECRET
+
 GITHUB_REDIRECT_URI = os.getenv("GITHUB_REDIRECT_URI", "http://localhost:3000/github-callback")
-GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
-GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET")
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "65839874408-l54eo2jo2rn6ejklja75u83jc7pohrku.apps.googleusercontent.com")
+GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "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")
 GOOGLE_REDIRECT_URI = os.getenv(
     "GOOGLE_REDIRECT_URI", "http://localhost:8000/api/v1/auth/google/callback"
 )
@@ -297,12 +304,12 @@ def _oauth_success_redirect(user: User) -> RedirectResponse:
 
 
 async def _process_github_code(code: str, db: Session, redirect_uri: Optional[str] = None) -> User:
-    client_id = os.getenv("GITHUB_CLIENT_ID") or CLIENT_ID
-    client_secret = os.getenv("GITHUB_CLIENT_SECRET") or CLIENT_SECRET
+    client_id = get_github_client_id()
+    client_secret = get_github_client_secret()
     target_redirect = (
         redirect_uri
         or os.getenv("GITHUB_REDIRECT_URI")
-        or "https://careerzene.vercel.app/github-callback"
+        or f"{os.getenv('FRONTEND_URL', 'http://localhost:3000')}/github-callback"
     )
 
     if not client_id or not client_secret:
@@ -425,11 +432,23 @@ async def _process_github_code(code: str, db: Session, redirect_uri: Optional[st
             print(f"[OAuth Seed Error] {seed_err}")
 
         # Background sync of repos/languages
-        try:
+        async def _bg_sync(user_id: int):
+            from app.core.db import SessionLocal
             from app.services.github_service import GitHubDataService
-            asyncio.create_task(GitHubDataService.sync_github_data(user, db))
-        except Exception as sync_err:
-            print(f"[OAuth GitHub Sync Warning] {sync_err}")
+            bg_db = SessionLocal()
+            try:
+                bg_user = bg_db.query(User).filter(User.id == user_id).first()
+                if bg_user:
+                    await GitHubDataService.sync_github_data(bg_user, bg_db)
+            except Exception as sync_err:
+                print(f"[OAuth GitHub Sync Warning] {sync_err}")
+            finally:
+                bg_db.close()
+
+        try:
+            asyncio.create_task(_bg_sync(user.id))
+        except Exception as sync_launch_err:
+            print(f"[OAuth GitHub Sync Launch Error] {sync_launch_err}")
 
         return user
 
@@ -437,11 +456,11 @@ async def _process_github_code(code: str, db: Session, redirect_uri: Optional[st
 @router.get("/github/login")
 async def github_login(state: Optional[str] = "login", redirect_uri: Optional[str] = None):
     """Step 1: Send user to GitHub to ask for authorization."""
-    client_id = os.getenv("GITHUB_CLIENT_ID") or CLIENT_ID
+    client_id = get_github_client_id()
     target_redirect = (
         redirect_uri
         or os.getenv("GITHUB_REDIRECT_URI")
-        or "https://careerzene.vercel.app/github-callback"
+        or f"{os.getenv('FRONTEND_URL', 'http://localhost:3000')}/github-callback"
     )
 
     if not client_id:

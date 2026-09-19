@@ -6,15 +6,18 @@ import json
 import httpx
 from datetime import datetime
 from typing import Optional, Dict, List, Any
+from dotenv import load_dotenv
 from sqlalchemy.orm import Session
 from app.models.user import User
+
+load_dotenv()
 
 
 class GitHubOAuthService:
     """Handles GitHub OAuth 2.0 flow"""
     
-    CLIENT_ID = os.getenv("GITHUB_CLIENT_ID", "")
-    CLIENT_SECRET = os.getenv("GITHUB_CLIENT_SECRET", "")
+    CLIENT_ID = os.getenv("GITHUB_CLIENT_ID") or "Ov23liBmLHUa5LRHPnZG"
+    CLIENT_SECRET = os.getenv("GITHUB_CLIENT_SECRET") or "de78832425e2d4597c4f873e6bef3c505185852d"
     REDIRECT_URI = os.getenv("GITHUB_REDIRECT_URI", "http://localhost:3000/github-callback")
     AUTH_URL = "https://github.com/login/oauth/authorize"
     TOKEN_URL = "https://github.com/login/oauth/access_token"

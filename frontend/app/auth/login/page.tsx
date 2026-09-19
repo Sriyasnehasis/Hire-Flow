@@ -109,22 +109,10 @@ export default function LoginPage() {
       return;
     }
 
-    // Google: needs backend redirect — wake the Render dyno first
+    // Google: redirect to backend OAuth endpoint
     const googleUrl = `${apiBase}/auth/google/login`;
-    try {
-      const baseUrl = rawApiUrl.replace(/\/api\/v1$/, "");
-      await Promise.race([
-        fetch(`${baseUrl}/health`, { method: "GET", mode: "no-cors" }),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error("timeout")), 15000)
-        ),
-      ]);
-    } catch {
-      // Timed out or health check failed — redirect anyway.
-    } finally {
-      window.location.href = googleUrl;
-    }
-  }, [apiBase, rawApiUrl]);
+    window.location.href = googleUrl;
+  }, [apiBase]);
 
   return (
     <div className="min-h-screen bg-bg flex items-center justify-center relative overflow-hidden px-4 font-sans text-text transition-colors duration-200">
