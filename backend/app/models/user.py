@@ -54,6 +54,11 @@ class User(Base):
     # Basic account flags & timestamps
     is_active = Column(Boolean, default=True)
     is_verified = Column(Boolean, default=False)
+
+    # Plan & AI usage (usage-based metering; Stripe checkout added when keys are available)
+    plan = Column(String, default="free")          # free | pro | institutional
+    ai_credits = Column(Integer, default=25)        # monthly AI request allowance
+    notification_prefs = Column(JSON, default=dict) # UI notification preferences
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
     

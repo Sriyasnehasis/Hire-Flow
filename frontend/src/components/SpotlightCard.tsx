@@ -48,7 +48,7 @@ export const SpotlightCard = ({ children, className = "" }: { children: React.Re
       <div
         className="pointer-events-none absolute -inset-px transition duration-300"
         style={{
-          background: `radial-gradient(400px circle at ${position.x}px ${position.y}px, rgba(0, 184, 212, 0.15), transparent 80%)`,
+          background: `radial-gradient(400px circle at ${position.x}px ${position.y}px, rgba(194, 118, 46, 0.12), transparent 80%)`,
           opacity,
         }}
       />

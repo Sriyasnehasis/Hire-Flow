@@ -13,6 +13,7 @@ router = APIRouter(prefix="/interviews", tags=["Live Video Interviews"])
 class StartInterviewRequest(BaseModel):
     role: str  # "senior_dev", "junior_dev", "devops", "data_scientist", "product_manager", "fullstack"
     interview_type: str = "voice"  # "voice", "video", "text"
+    industry: Optional[str] = None  # optional override; defaults to the user's onboarding field
 
 class SubmitAnswerRequest(BaseModel):
     question_id: int
@@ -134,7 +135,9 @@ async def start_interview(
         print(f"[INTERVIEW] Starting interview for user {current_user_id}, role: {role}")
         
         # Start interview session
-        session_data = await mock_interview_service.start_interview_dynamic(current_user_id, role, db)
+        session_data = await mock_interview_service.start_interview_dynamic(
+            current_user_id, role, db, industry=request.industry
+        )
         print(f"[INTERVIEW] Session created: {session_data['session_id']}")
         
         return {

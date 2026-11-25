@@ -20,6 +20,10 @@ export default function SkillGapPage() {
   const [selectedJobId, setSelectedJobId] = useState<number | null>(null);
   const [mounted, setMounted] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [jdText, setJdText] = useState("");
+  const [customAnalysis, setCustomAnalysis] = useState<{ resumeText: string; jobDescription: string } | null>(null);
+  const [analyzingJd, setAnalyzingJd] = useState(false);
+  const [jdError, setJdError] = useState<string | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -58,6 +62,52 @@ export default function SkillGapPage() {
     fetchJobs();
   }, [mounted, token]);
 
+  /** Analyze any pasted JD — works for every industry, not just tech roles. */
+  const analyzePastedJd = async () => {
+    if (!jdText.trim() || !token) return;
+    setAnalyzingJd(true);
+    setJdError(null);
+    try {
+      const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+      const apiBase = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawApiUrl}/api/v1`;
+      const meRes = await fetch(`${apiBase}/users/me`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const me = meRes.ok ? await meRes.json() : {};
+      let resumeText = me.resume_text || "";
+
+      if (!resumeText) {
+        // Fall back to the user's most recent saved resume.
+        const resumesRes = await fetch(`${apiBase}/resumes`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (resumesRes.ok) {
+          const list = await resumesRes.json();
+          const latest = Array.isArray(list) ? list[0] : list?.resumes?.[0];
+          if (latest) {
+            const detailRes = await fetch(`${apiBase}/resumes/${latest.id}`, {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            if (detailRes.ok) {
+              const detail = await detailRes.json();
+              resumeText = detail.raw_text || "";
+            }
+          }
+        }
+      }
+
+      if (!resumeText) {
+        setJdError("Add or upload a resume first so we have something to compare against.");
+        return;
+      }
+      setCustomAnalysis({ resumeText, jobDescription: jdText });
+    } catch (err) {
+      setJdError(err instanceof Error ? err.message : "Analysis failed.");
+    } finally {
+      setAnalyzingJd(false);
+    }
+  };
+
   if (!mounted) {
     return (
       <div className="flex items-center justify-center min-h-screen">
@@ -79,6 +129,43 @@ export default function SkillGapPage() {
           </p>
         </div>
 
+        {/* Paste any job description — industry-agnostic analysis */}
+        <div className="glass-card bg-bg-surface border-border p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xs font-black uppercase tracking-widest text-accent">
+                Analyze Any Job Description
+              </h2>
+              <p className="text-[11px] text-text-muted mt-1">
+                Works for any field — the skill set is derived from the description you paste.
+              </p>
+            </div>
+            <button
+              onClick={analyzePastedJd}
+              disabled={analyzingJd || !jdText.trim()}
+              className="px-5 py-2.5 bg-accent text-bg-surface rounded-xl text-[10px] font-black uppercase tracking-widest disabled:opacity-50 hover:scale-105 transition-transform"
+            >
+              {analyzingJd ? "Analyzing…" : "Analyze JD"}
+            </button>
+          </div>
+          <textarea
+            value={jdText}
+            onChange={(e) => setJdText(e.target.value)}
+            rows={4}
+            placeholder="Paste the full job description here…"
+            className="w-full px-4 py-3 bg-bg-raised border border-border rounded-xl text-xs text-text focus:outline-none focus:border-accent resize-none leading-relaxed"
+          />
+          {jdError && <p className="text-[11px] text-red-400">{jdError}</p>}
+          {customAnalysis && (
+            <button
+              onClick={() => setCustomAnalysis(null)}
+              className="text-[10px] font-bold text-accent hover:underline"
+            >
+              ← Back to recommended jobs
+            </button>
+          )}
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Job List Sidebar */}
           <div className="lg:col-span-1">
@@ -96,7 +183,7 @@ export default function SkillGapPage() {
                 </div>
               ) : jobs.length === 0 ? (
                 <div className="p-6 text-center text-slate-500 text-sm font-semibold">
-                  No jobs found. Use the chrome extension to scrape jobs first.
+                  No recommended jobs yet. Paste a job description above, or sync jobs from the Job Board.
                 </div>
               ) : (
                 <div className="divide-y divide-white/5 max-h-[450px] overflow-y-auto">
@@ -134,7 +221,12 @@ export default function SkillGapPage() {
           {/* Skill Gap Analysis */}
           <div className="lg:col-span-2">
             <div className="glass-card shadow-md p-6 bg-bg-surface border-border">
-              {selectedJobId ? (
+              {customAnalysis ? (
+                <SkillGapAnalysis
+                  resumeText={customAnalysis.resumeText}
+                  jobDescription={customAnalysis.jobDescription}
+                />
+              ) : selectedJobId ? (
                 <SkillGapAnalysis jobId={selectedJobId} />
               ) : (
                 <div className="text-center text-slate-500 py-12 font-semibold">

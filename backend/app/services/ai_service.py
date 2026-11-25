@@ -2,10 +2,12 @@
 CareerZene AI Service — Multi-Provider AI Engine
 
 Provider chain (all FREE, no credit card needed):
-  1. Google Gemini (primary)      — gemini-2.5-flash-lite, ~1500 req/day
-  2. Groq (secondary)             — llama-4-scout-17b, 14,400 req/day, sub-100ms
-  3. OpenRouter (tertiary)        — free models (google/gemma-3-27b-it:free etc.)
-  4. Rule-based fallback          — always works, no API needed
+  1. Google Gemini  (primary)   — gemini-2.5-flash-lite / flash
+  2. Groq           (fallback)  — gpt-oss-120b / qwen3.8-27b (current free plan)
+  3. Cerebras       (fallback)  — qwen-3.8-27b (very fast free tier)
+  4. Cloudflare     (fallback)  — gpt-oss-120b / llama-3.3-70b (10k Neurons/day free)
+  5. OpenRouter     (fallback)  — gemma-3-27b:free etc. (50 req/day free)
+  6. Rule-based fallback        — always works, no API needed
 
 All AI features (ATS scoring, resume writing, cover letters, skill gap,
 interview feedback) route through this unified _call_ai() function.
@@ -16,6 +18,7 @@ import re
 import json
 import logging
 import asyncio
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -43,9 +46,10 @@ except ImportError:
 # Sign up FREE at https://console.groq.com — no credit card needed
 # Free limits: llama-4-scout → 1000 RPD | llama-3.1-8b → 14,400 RPD
 _GROQ_MODELS = [
-    "llama-4-scout-17b-16e-instruct",  # Best quality on free tier
-    "llama-3.3-70b-versatile",          # Strong reasoning, 1000 RPD
-    "llama-3.1-8b-instant",             # Fastest, 14,400 RPD
+    # Current free plan (verified 2026) — the old llama-4/3.3 free IDs were retired.
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b",
 ]
 
 GROQ_AVAILABLE = False
@@ -79,6 +83,31 @@ if _openrouter_key:
     logger.info("✅ OpenRouter API configured")
 else:
     logger.warning("⚠️  OPENROUTER_API_KEY not set — OpenRouter fallback disabled")
+
+# ─── 4. Cerebras Setup (free tier, fastest inference) ────────────────────
+# Get a free key at https://cloud.cerebras.ai  → API Keys
+_CEREBRAS_MODELS = ["qwen-3.8-27b"]  # free-tier model per Cerebras docs
+CEREBRAS_AVAILABLE = False
+_cerebras_key = os.getenv("CEREBRAS_API_KEY", "")
+if _cerebras_key:
+    CEREBRAS_AVAILABLE = True
+    logger.info("✅ Cerebras API configured")
+else:
+    logger.warning("⚠️  CEREBRAS_API_KEY not set — Cerebras fallback disabled")
+
+# ─── 5. Cloudflare Workers AI (10,000 Neurons/day free) ───────────────────
+_CLOUDFLARE_MODELS = [
+    "@cf/openai/gpt-oss-120b",
+    "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    "@cf/qwen/qwen3-30b-a3b-fp8",
+]
+_CF_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "")
+_CF_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "")
+CLOUDFLARE_AVAILABLE = bool(_CF_ACCOUNT_ID and _CF_TOKEN)
+if CLOUDFLARE_AVAILABLE:
+    logger.info("✅ Cloudflare Workers AI configured")
+else:
+    logger.warning("⚠️  Cloudflare credentials not set — Workers AI fallback disabled")
 
 
 # ─── Internal Helpers ─────────────────────────────────────────────────────────
@@ -170,10 +199,78 @@ async def _call_openrouter(prompt: str, expect_json: bool = True) -> dict | str:
     raise last_error or Exception("All OpenRouter models failed")
 
 
+async def _call_cerebras(prompt: str, expect_json: bool = True) -> dict | str:
+    """Cerebras OpenAI-compatible API — very fast, free tier available."""
+    import httpx
+    last_error = None
+    for model_name in _CEREBRAS_MODELS:
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.post(
+                    "https://api.cerebras.ai/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {_cerebras_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": model_name,
+                        "messages": [{"role": "user", "content": prompt}],
+                        "temperature": 0.3,
+                        "max_tokens": 2048,
+                    },
+                )
+                response.raise_for_status()
+                text = response.json()["choices"][0]["message"]["content"].strip()
+                logger.info(f"✅ Cerebras success: {model_name}")
+                return _clean_json_response(text) if expect_json else text
+        except Exception as e:
+            last_error = e
+            logger.warning(f"⚠️  Cerebras {model_name} failed: {e}")
+    raise last_error or Exception("All Cerebras models failed")
+
+
+async def _call_cloudflare(prompt: str, expect_json: bool = True) -> dict | str:
+    """Cloudflare Workers AI — strong free models, OpenAI-style output."""
+    import httpx
+    last_error = None
+    for model in _CLOUDFLARE_MODELS:
+        try:
+            url = (
+                f"https://api.cloudflare.com/client/v4/accounts/"
+                f"{_CF_ACCOUNT_ID}/ai/run/{model}"
+            )
+            async with httpx.AsyncClient(timeout=45.0) as client:
+                response = await client.post(
+                    url,
+                    headers={"Authorization": f"Bearer {_CF_TOKEN}"},
+                    json={
+                        "messages": [{"role": "user", "content": prompt}],
+                        "max_tokens": 2048,
+                        "temperature": 0.3,
+                    },
+                )
+                response.raise_for_status()
+                payload = response.json()
+                result = payload.get("result", {})
+                text = result.get("response") or ""
+                if not text:
+                    choices = result.get("choices") or []
+                    if choices:
+                        text = (choices[0].get("message") or {}).get("content", "")
+                if not text:
+                    raise ValueError("Empty response from Workers AI")
+                logger.info(f"✅ Cloudflare success: {model}")
+                return _clean_json_response(text) if expect_json else text
+        except Exception as e:
+            last_error = e
+            logger.warning(f"⚠️  Cloudflare {model} failed: {e}")
+    raise last_error or Exception("All Cloudflare models failed")
+
+
 async def _call_ai(prompt: str, expect_json: bool = True) -> dict | str:
     """
     Unified AI caller — tries providers in order:
-    Gemini → Groq → OpenRouter → raises Exception
+    Gemini → Groq → Cerebras → Cloudflare → OpenRouter → raises Exception
 
     Usage: result = await _call_ai(prompt, expect_json=True)
     """
@@ -189,9 +286,23 @@ async def _call_ai(prompt: str, expect_json: bool = True) -> dict | str:
         try:
             return await _call_groq(prompt, expect_json)
         except Exception as e:
-            logger.warning(f"🔄 Groq exhausted, switching to OpenRouter: {e}")
+            logger.warning(f"🔄 Groq exhausted, switching to Cerebras: {e}")
 
-    # 3. Try OpenRouter (tertiary — free models)
+    # 3. Try Cerebras (fast free tier)
+    if CEREBRAS_AVAILABLE:
+        try:
+            return await _call_cerebras(prompt, expect_json)
+        except Exception as e:
+            logger.warning(f"🔄 Cerebras exhausted, switching to Cloudflare: {e}")
+
+    # 4. Try Cloudflare Workers AI (10k Neurons/day free, strong models)
+    if CLOUDFLARE_AVAILABLE:
+        try:
+            return await _call_cloudflare(prompt, expect_json)
+        except Exception as e:
+            logger.warning(f"🔄 Cloudflare exhausted, switching to OpenRouter: {e}")
+
+    # 5. Try OpenRouter (tertiary — free models)
     if OPENROUTER_AVAILABLE:
         try:
             return await _call_openrouter(prompt, expect_json)
@@ -227,13 +338,23 @@ def _rule_based_ats(resume_text: str, job_description: str) -> dict:
     matched_skills = [s for s in required_in_jd if s in resume_lower]
     missing_skills = [s for s in required_in_jd if s not in resume_lower]
 
-    score_val = (len(matched_skills) / len(required_in_jd)) * 100 if required_in_jd else 70
-    feedback = f"You match {len(matched_skills)} key skills. "
-    if missing_skills:
-        top_missing = missing_skills[:2]
-        feedback += f"Add {' and '.join(top_missing)} to improve your chances."
+    if required_in_jd:
+        # Real keyword overlap against a supplied job description.
+        score_val = (len(matched_skills) / len(required_in_jd)) * 100
+        feedback = f"You match {len(matched_skills)} key skills. "
+        if missing_skills:
+            feedback += f"Add {' and '.join(missing_skills[:2])} to improve your chances."
+        else:
+            feedback += "Your profile is an excellent match for this role!"
     else:
-        feedback += "Your profile is an excellent match for this role!"
+        # No JD supplied — never invent a match score. Report a content-coverage
+        # signal from the resume itself and say plainly that a JD is needed.
+        found = [s for s in all_keywords if s in resume_lower]
+        score_val = min(100, len(found) * 4)
+        feedback = (
+            "Add a job description to get a real JD Match score. "
+            f"Your resume currently covers {len(found)} recognised skill keywords."
+        )
 
     return {
         "score": int(score_val),
@@ -665,3 +786,59 @@ Return ONLY valid JSON."""
         f"Spearheaded development of {bullet_text}, leading to improved performance metrics.",
         f"Led team efforts on {bullet_text} and successfully delivered project objectives ahead of schedule."
     ]
+
+
+async def rewrite_resume_section(
+    section: str,
+    data: Any,
+    role: str = "Professional",
+    job_description: str | None = None,
+) -> dict:
+    """
+    Rewrite one resume section while preserving its exact structure.
+
+    Returns a dict with a single key matching the section name, e.g.
+    {"summary": "..."} or {"experience": [...]} so the editor can apply it
+    wholesale. Falls back to the original data when the AI is unavailable.
+    """
+    key = {
+        "summary": "summary",
+        "skills": "skills",
+        "experience": "experience",
+        "projects": "projects",
+        "education": "education",
+    }.get(section)
+    if not key:
+        raise ValueError(f"Unsupported section: {section}")
+
+    original = {key: data}
+    jd_hint = f"\nTarget job description:\n{job_description[:1500]}\n" if job_description else ""
+
+    prompt = f"""You are an expert resume editor rewriting ONE section of a resume.
+
+Section: {section}
+Target role: {role}
+{jd_hint}
+Current section data (valid JSON):
+{json.dumps(original, ensure_ascii=False)}
+
+Rules:
+- Keep the EXACT same JSON structure and all keys. Only improve the text values.
+- Use strong action verbs, concrete metrics where truthful, and concise professional language.
+- For skills: keep it a flat array of skill strings, add role-relevant skills if missing.
+- For experience/projects: rewrite only the description/bullets; keep company, dates, titles unchanged.
+- Do NOT invent employers, degrees, dates or facts that are not already present.
+- Mirror keywords from the job description where they truthfully apply.
+- Return ONLY valid JSON with a single key "{key}"; no markdown, no explanation."""
+
+    if not (GEMINI_AVAILABLE or GROQ_AVAILABLE or OPENROUTER_AVAILABLE):
+        return original
+
+    try:
+        result = await _call_ai(prompt, expect_json=True)
+        if isinstance(result, dict) and key in result and result[key]:
+            return {key: result[key]}
+    except Exception as e:
+        logger.error(f"Section rewriter error for {section}: {e}")
+
+    return original

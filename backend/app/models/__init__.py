@@ -6,5 +6,16 @@ from .hr_contact import HRContact, EmailTemplate, EmailLog
 from .application import JobApplication, ApplicationStatus
 from .resume import Resume
 from .interview import InterviewSessionReport
+from .organization import (
+    Organization,
+    OrganizationMember,
+    Cohort,
+    BrandedTemplate,
+    Verification,
+)
 
-__all__ = ["User", "JobListing", "HRContact", "EmailTemplate", "EmailLog", "JobApplication", "ApplicationStatus", "Resume", "InterviewSessionReport"]
+__all__ = [
+    "User", "JobListing", "HRContact", "EmailTemplate", "EmailLog",
+    "JobApplication", "ApplicationStatus", "Resume", "InterviewSessionReport",
+    "Organization", "OrganizationMember", "Cohort", "BrandedTemplate", "Verification",
+]

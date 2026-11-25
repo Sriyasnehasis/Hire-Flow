@@ -13,20 +13,28 @@ import {
   Plus
 } from "lucide-react";
 import { ATSGauge } from "@/components/ATSGauge";
+import { apiFetch } from "@/lib/api";
 
 export default function Dashboard() {
   const [userName, setUserName] = useState("Professional");
+  const [user, setUser] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [resumes, setResumes] = useState<any[]>([]);
   const [applications, setApplications] = useState<any[]>([]);
-
-  const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-  const apiBase = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawApiUrl}/api/v1`;
+  const [interviews, setInterviews] = useState<any[]>([]);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     const rawUser = localStorage.getItem("user");
     if (rawUser) {
-      setUserName(JSON.parse(rawUser)?.full_name?.split(' ')[0] || "Professional");
+      try {
+        const parsed = JSON.parse(rawUser);
+        setUser(parsed);
+        setUserName(parsed?.full_name?.split(' ')[0] || "Professional");
+      } catch {
+        // Corrupt cached user — ignore, DashboardLayout will redirect if needed.
+      }
     }
 
     const fetchDashboardData = async () => {
@@ -36,36 +44,52 @@ export default function Dashboard() {
         return;
       }
 
+      setLoadError(null);
       try {
-        const [resumesRes, appsRes] = await Promise.all([
-          fetch(`${apiBase}/resumes`, { headers: { Authorization: `Bearer ${token}` } }),
-          fetch(`${apiBase}/applications`, { headers: { Authorization: `Bearer ${token}` } })
+        const [resumesRes, appsRes, interviewsRes] = await Promise.all([
+          apiFetch("/resumes", { timeoutMs: 15000 }),
+          apiFetch("/applications", { timeoutMs: 15000 }),
+          apiFetch("/interviews/past-sessions", { timeoutMs: 15000 }),
         ]);
 
         if (resumesRes.ok) {
           const resumesData = await resumesRes.json();
-          setResumes(resumesData || []);
+          setResumes(Array.isArray(resumesData) ? resumesData : (resumesData?.resumes || []));
         }
         if (appsRes.ok) {
           const appsData = await appsRes.json();
-          setApplications(appsData || []);
+          setApplications(Array.isArray(appsData) ? appsData : (appsData?.applications || []));
+        }
+        if (interviewsRes.ok) {
+          const interviewsData = await interviewsRes.json();
+          setInterviews(Array.isArray(interviewsData) ? interviewsData : (interviewsData?.sessions || []));
         }
       } catch (err) {
         console.error("Failed to fetch dashboard metrics", err);
+        setLoadError(
+          err instanceof Error ? err.message : "Could not reach the server.",
+        );
       } finally {
         setLoading(false);
       }
     };
 
     fetchDashboardData();
-  }, [apiBase]);
+  }, [reloadKey]);
 
-  // Compute stats dynamically
+  // Compute stats from real data — no fabricated percentages.
   const latestResume = resumes.length > 0 ? resumes[0] : null;
   const atsScore = latestResume ? Math.round(latestResume.ats_score || 0) : 0;
   const activeAppsCount = applications.length;
-  const interviewsCount = applications.filter((app: any) => app.status === "interview").length;
-  const interviewReadiness = activeAppsCount > 0 ? "78%" : "0%";
+  const scheduledInterviews = applications.filter((app: any) => app.status === "interview").length;
+
+  const pct = (done: number, total: number) => (total === 0 ? 0 : Math.round((done / total) * 100));
+  const coreChecks = [!!user?.full_name, !!user?.email, !!user?.phone, !!user?.linkedin_url, !!user?.bio];
+  const experienceChecks = [Number(user?.years_of_experience) > 0, !!user?.current_company, (user?.preferred_roles?.length || 0) > 0];
+  const skillsCount = user?.primary_skills?.length || 0;
+  const corePct = pct(coreChecks.filter(Boolean).length, coreChecks.length);
+  const experiencePct = pct(experienceChecks.filter(Boolean).length, experienceChecks.length);
+  const skillsPct = Math.min(100, skillsCount * 10);
 
   return (
     <DashboardLayout>
@@ -91,6 +115,17 @@ export default function Dashboard() {
           <div className="py-20 flex flex-col items-center justify-center gap-4 text-text-muted/20">
              <div className="w-10 h-10 border-2 border-current border-t-transparent rounded-full animate-spin" />
              <p className="text-[10px] font-black uppercase tracking-widest">Syncing analytics...</p>
+          </div>
+        ) : loadError ? (
+          <div className="glass-card p-10 text-center space-y-4">
+             <p className="text-sm font-bold text-text">Couldn&apos;t load your dashboard</p>
+             <p className="text-xs text-text-muted max-w-md mx-auto">{loadError}</p>
+             <button
+               onClick={() => setReloadKey((k) => k + 1)}
+               className="px-6 py-2.5 bg-accent text-bg-surface rounded-full font-bold text-sm hover:scale-105 transition-transform"
+             >
+               Retry
+             </button>
           </div>
         ) : (
           <>
@@ -126,16 +161,16 @@ export default function Dashboard() {
                  <MetricCard 
                    label="Active Applications" 
                    value={String(activeAppsCount)} 
-                   sub={`${interviewsCount} interviews scheduled`} 
+                   sub={`${scheduledInterviews} interviews scheduled`} 
                    icon={Briefcase} 
                    trend={activeAppsCount > 0 ? `+${activeAppsCount} active` : "0 active"}
                  />
                  <MetricCard 
-                   label="Interview Readiness" 
-                   value={interviewReadiness} 
-                   sub="Practice simulation active" 
+                   label="Mock Interviews" 
+                   value={String(interviews.length)} 
+                   sub="practice sessions completed" 
                    icon={Mic} 
-                   trend={activeAppsCount > 0 ? "Ready" : "Standby"}
+                   trend={interviews.length > 0 ? "Practicing" : "Not started"}
                  />
                  <div className="md:col-span-2 glass-card p-8 flex items-center justify-between bg-accent text-bg-surface overflow-hidden relative">
                     <div className="relative z-10">
@@ -186,28 +221,28 @@ export default function Dashboard() {
                      <div className="space-y-2">
                         <div className="flex justify-between text-[10px] font-black uppercase tracking-widest text-text-muted">
                            <span>Core Information</span>
-                           <span className="text-accent">{latestResume ? "100%" : "20%"}</span>
+                           <span className="text-accent">{`${corePct}%`}</span>
                         </div>
                         <div className="h-1.5 bg-bg-raised rounded-full overflow-hidden">
-                           <div className="h-full bg-accent" style={{ width: latestResume ? "100%" : "20%" }} />
+                           <div className="h-full bg-accent" style={{ width: `${corePct}%` }} />
                         </div>
                      </div>
                      <div className="space-y-2">
                         <div className="flex justify-between text-[10px] font-black uppercase tracking-widest text-text-muted">
                            <span>Experience</span>
-                           <span className="text-accent">{latestResume ? "100%" : "10%"}</span>
+                           <span className="text-accent">{`${experiencePct}%`}</span>
                         </div>
                         <div className="h-1.5 bg-bg-raised rounded-full overflow-hidden">
-                           <div className="h-full bg-accent" style={{ width: latestResume ? "100%" : "10%" }} />
+                           <div className="h-full bg-accent" style={{ width: `${experiencePct}%` }} />
                         </div>
                      </div>
                      <div className="space-y-2">
                         <div className="flex justify-between text-[10px] font-black uppercase tracking-widest text-text-muted">
                            <span>Technical Skills</span>
-                           <span className="text-accent">{latestResume ? "100%" : "5%"}</span>
+                           <span className="text-accent">{`${skillsPct}%`}</span>
                         </div>
                         <div className="h-1.5 bg-bg-raised rounded-full overflow-hidden">
-                           <div className="h-full bg-accent" style={{ width: latestResume ? "100%" : "5%" }} />
+                           <div className="h-full bg-accent" style={{ width: `${skillsPct}%` }} />
                         </div>
                      </div>
                      <Link href="/profile" className="block text-center py-3 border border-dashed border-border rounded-xl text-[10px] font-black uppercase tracking-widest text-text-muted hover:border-accent hover:text-accent transition-all">

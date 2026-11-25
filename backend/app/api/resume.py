@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 from typing import List, Optional, Dict, Any
 from app.core.db import get_db
@@ -18,6 +18,51 @@ from docx.shared import Pt, RGBColor, Inches
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 
 router = APIRouter(prefix="/resumes", tags=["Resume Management"])
+
+_BAD_NAME_WORDS = (
+    "resume", "curriculum", "summary", "experience", "education", "skills",
+    "profile", "objective", "http", "www", "@", "linkedin", "github",
+)
+
+
+def _clean_name(value: str) -> str:
+    """Strip document/filename noise so only the person's name remains."""
+    import re as _re
+    text = (value or "").strip()
+    text = _re.sub(r"\.(pdf|docx?)$", "", text, flags=_re.I)
+    for token in ("_Resume", "AI_Synthesized_", "LinkedIn Profile", "Resume"):
+        text = text.replace(token, "")
+    text = _re.sub(r"[_-]+", " ", text).strip()
+    return text
+
+
+def ensure_candidate_name(resume, db: Session) -> str:
+    """Backfill a real candidate name for resumes saved before this field existed."""
+    if resume.candidate_name and resume.candidate_name.strip():
+        return _clean_name(resume.candidate_name)
+
+    guess = ""
+    for line in (resume.raw_text or "").split("\n")[:20]:
+        line = line.strip()
+        words = line.split()
+        if not (2 <= len(words) <= 4):
+            continue
+        lowered = line.lower()
+        if any(bad in lowered for bad in _BAD_NAME_WORDS):
+            continue
+        if sum(c.isdigit() for c in line) > 0:
+            continue
+        guess = line.title() if line.isupper() else line
+        break
+
+    if not guess:
+        guess = _clean_name(resume.title or resume.original_filename or "")
+    resume.candidate_name = guess
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+    return guess
 
 
 class ResumeResponse(BaseModel):
@@ -96,6 +141,8 @@ class ResumeBuildRequest(BaseModel):
 
 class ResumeUpdateRequest(BaseModel):
     title: Optional[str] = None
+    candidate_name: Optional[str] = None
+    target_role: Optional[str] = None
     summary: Optional[str] = None
     template: Optional[str] = None
     skills: Optional[List[str]] = None
@@ -103,6 +150,7 @@ class ResumeUpdateRequest(BaseModel):
     experience: Optional[List[Dict[str, Any]]] = None
     projects: Optional[List[Dict[str, Any]]] = None
     certifications: Optional[List[Dict[str, Any]]] = None
+    extracurricular: Optional[List[Dict[str, Any]]] = None
 
 
 @router.post("/upload")
@@ -138,8 +186,8 @@ async def upload_resume(
         elif file_ext in ['.docx', '.doc']:
             raw_text = await ResumeParsing.parse_docx(content)
         
-        # Extract structured data
-        parsed_data = ResumeParsing.extract_structured_data(raw_text)
+        # Extract structured data with the AI parser (editor-ready shapes)
+        parsed_data = await ResumeParsing.extract_structured_data_async(raw_text)
         
         # Mark previous resumes as not current
         db.query(Resume).filter(
@@ -152,9 +200,19 @@ async def upload_resume(
             user_id=current_user_id,
             original_filename=file.filename,
             raw_text=raw_text,
+            title=file.filename.rsplit(".", 1)[0],
+            candidate_name=(
+                parsed_data.get("name")
+                or file.filename.rsplit(".", 1)[0].replace("_Resume", "")
+            ),
+            target_role="",
+            summary=parsed_data.get("summary", ""),
             parsed_education=json.dumps(parsed_data.get("education", [])),
             parsed_experience=json.dumps(parsed_data.get("experience", [])),
             parsed_skills=json.dumps(parsed_data.get("skills", [])),
+            parsed_projects=json.dumps(parsed_data.get("projects", [])),
+            parsed_certifications=json.dumps(parsed_data.get("certifications", [])),
+            parsed_extracurricular=json.dumps(parsed_data.get("extracurricular", [])),
             is_current=True,
             version_number=1
         )
@@ -266,10 +324,13 @@ async def get_resume(
     
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
-    
+
+    name = ensure_candidate_name(resume, db)
     return {
         "id": resume.id,
         "title": resume.title or resume.original_filename,
+        "candidate_name": name,
+        "target_role": resume.target_role or "",
         "filename": resume.original_filename,
         "uploaded_at": resume.uploaded_at,
         "is_current": resume.is_current,
@@ -279,7 +340,8 @@ async def get_resume(
             "education": json.loads(resume.parsed_education or '[]'),
             "experience": json.loads(resume.parsed_experience or '[]'),
             "projects": json.loads(resume.parsed_projects or '[]'),
-            "certifications": json.loads(resume.parsed_certifications or '[]')
+            "certifications": json.loads(resume.parsed_certifications or '[]'),
+            "extracurricular": json.loads(resume.parsed_extracurricular or '[]')
         },
         "ats_score": resume.ats_score,
         "template": resume.template_id,
@@ -355,6 +417,7 @@ async def create_resume(
             parsed_experience=json.dumps([e.dict() for e in request.experience]),
             parsed_projects=json.dumps([p.dict() for p in request.projects]),
             parsed_certifications=json.dumps([c.dict() for c in request.certifications]),
+            parsed_extracurricular=json.dumps([]),
             is_current=True,
             version_number=1
         )
@@ -406,6 +469,10 @@ async def update_resume(
         # Update fields if provided
         if request.title:
             resume.title = request.title
+        if request.candidate_name is not None:
+            resume.candidate_name = request.candidate_name
+        if request.target_role is not None:
+            resume.target_role = request.target_role
         if request.summary:
             resume.summary = request.summary
         if request.template:
@@ -420,6 +487,8 @@ async def update_resume(
             resume.parsed_projects = json.dumps(request.projects)
         if request.certifications is not None:
             resume.parsed_certifications = json.dumps(request.certifications)
+        if request.extracurricular is not None:
+            resume.parsed_extracurricular = json.dumps(request.extracurricular)
         
         resume.updated_at = datetime.utcnow()
         resume.version_number += 1
@@ -476,6 +545,7 @@ async def get_resume_preview(
         "experience": json.loads(resume.parsed_experience or '[]'),
         "projects": json.loads(resume.parsed_projects or '[]'),
         "certifications": json.loads(resume.parsed_certifications or '[]'),
+        "extracurricular": json.loads(resume.parsed_extracurricular or '[]'),
         "ats_score": resume.ats_score,
         "version": resume.version_number
     }
@@ -555,6 +625,53 @@ async def get_ats_analysis(
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error analyzing resume: {str(e)}")
+
+
+@router.post("/{resume_id}/scores")
+async def get_resume_scores(
+    resume_id: int,
+    job_description: Optional[str] = None,
+    current_user_id: int = Depends(security_service.get_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """
+    Fast, explainable section-level JD Match scores.
+
+    Returns per-dimension scores (expertise, education, structure,
+    jd_compliance, overall) plus a concrete issue list the editor can show.
+    Optionally accepts a job_description to compute keyword overlap.
+    """
+    from app.services.resume_scoring import score_resume
+
+    resume = db.query(Resume).filter(
+        Resume.id == resume_id,
+        Resume.user_id == current_user_id
+    ).first()
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+
+    try:
+        result = score_resume(resume, job_description)
+        # FAANG/MAANG-oriented quality layer on top of the structural score.
+        from app.services.faang_quality import analyze_faang_quality
+        result["faang_quality"] = analyze_faang_quality(
+            {
+                "experience": json.loads(resume.parsed_experience or "[]"),
+                "education": json.loads(resume.parsed_education or "[]"),
+                "skills": json.loads(resume.parsed_skills or "[]"),
+                "projects": json.loads(resume.parsed_projects or "[]"),
+                "certifications": json.loads(resume.parsed_certifications or "[]"),
+                "extracurricular": json.loads(getattr(resume, "parsed_extracurricular", None) or "[]"),
+            },
+            job_description or "",
+        )
+        # Keep the legacy overall score in sync for dashboards / cards.
+        resume.ats_score = result["scores"]["overall"]
+        resume.ats_last_checked = datetime.utcnow()
+        db.commit()
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error scoring resume: {str(e)}")
 
 
 @router.post("/{resume_id}/optimize")
@@ -714,14 +831,36 @@ def generate_docx_resume(resume: Resume) -> bytes:
     style = doc.styles['Normal']
     style.font.name = 'Arial'
     style.font.size = Pt(11)
-    
-    # Title
+
+    # Template-aware styling so DOCX reflects the selected design too.
+    template = (resume.template_id or "professional").lower()
+    accent = {
+        "modern": "00838F",
+        "creative": "7C3AED",
+        "minimal": "111111",
+        "executive": "B45309",
+        "professional": "1E3A8A",
+    }.get(template, "1E3A8A")
+    left_aligned = template in ("modern", "creative", "minimal", "executive")
+
+    # Candidate name as the document header
+    candidate = getattr(resume, "candidate_name", None)
+    name = (candidate or (resume.title or "Resume")).replace("_Resume", "").replace("LinkedIn Profile", "").strip() or "Resume"
     title = doc.add_paragraph()
-    title_run = title.add_run(resume.title or "Resume")
+    title_run = title.add_run(name)
     title_run.font.size = Pt(20)
     title_run.font.bold = True
-    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    
+    title_run.font.color.rgb = RGBColor.from_string(accent)
+    title.alignment = WD_ALIGN_PARAGRAPH.LEFT if left_aligned else WD_ALIGN_PARAGRAPH.CENTER
+
+    target_role = getattr(resume, "target_role", None) or ""
+    if target_role:
+        role_para = doc.add_paragraph()
+        role_run = role_para.add_run(target_role)
+        role_run.italic = True
+        role_run.font.size = Pt(11)
+        role_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
     # Summary
     if resume.summary:
         summary_heading = doc.add_paragraph()
@@ -801,7 +940,76 @@ def generate_docx_resume(resume: Resume) -> bytes:
                 field_para.paragraph_format.left_indent = Inches(0.25)
             
             doc.add_paragraph()  # Spacing
-    
+
+    # Projects
+    projects = json.loads(resume.parsed_projects or '[]')
+    if projects:
+        heading = doc.add_paragraph()
+        run = heading.add_run("PROJECTS")
+        run.font.size = Pt(12)
+        run.font.bold = True
+        for proj in projects:
+            name = proj.get('title') or proj.get('name') or 'Project'
+            techs = proj.get('technologies') or ([proj['language']] if proj.get('language') else [])
+            line = doc.add_paragraph()
+            r = line.add_run(name)
+            r.font.bold = True
+            if techs:
+                line.add_run(f" — {', '.join(str(t) for t in techs)}")
+            desc = proj.get('description') or ''
+            bullets = desc if isinstance(desc, list) else [desc] if desc else []
+            for b in bullets:
+                doc.add_paragraph(str(b), style='List Bullet')
+            if proj.get('link'):
+                doc.add_paragraph(str(proj['link']))
+
+    # Certifications
+    certifications = json.loads(resume.parsed_certifications or '[]')
+    if certifications:
+        heading = doc.add_paragraph()
+        run = heading.add_run("CERTIFICATIONS")
+        run.font.size = Pt(12)
+        run.font.bold = True
+        for cert in certifications:
+            doc.add_paragraph(f"{cert.get('name', 'Certification')} — {cert.get('issuer', '')}")
+
+    # Extra-curricular
+    extracurricular = json.loads(getattr(resume, 'parsed_extracurricular', None) or '[]')
+    if extracurricular:
+        heading = doc.add_paragraph()
+        run = heading.add_run("EXTRA-CURRICULAR")
+        run.font.size = Pt(12)
+        run.font.bold = True
+        for item in extracurricular:
+            doc.add_paragraph(f"{item.get('name', 'Activity')} — {item.get('description', '')}")
+
+    # Links
+    try:
+        links_data = json.loads(resume.raw_text or '[]')
+        links = links_data.get('links', []) if isinstance(links_data, dict) else []
+    except (ValueError, TypeError):
+        links = []
+    if links:
+        heading = doc.add_paragraph()
+        run = heading.add_run("LINKS")
+        run.font.size = Pt(12)
+        run.font.bold = True
+        for link in links:
+            if isinstance(link, dict) and link.get('url'):
+                doc.add_paragraph(f"{link.get('label', 'Link')}: {link['url']}")
+
+    # Apply template accent to every section heading.
+    heading_labels = {
+        "PROFESSIONAL SUMMARY", "SKILLS", "EXPERIENCE", "EDUCATION",
+        "PROJECTS", "CERTIFICATIONS", "EXTRA-CURRICULAR", "LINKS",
+    }
+    for paragraph in doc.paragraphs:
+        if paragraph.text.strip() in heading_labels:
+            for run in paragraph.runs:
+                run.font.color.rgb = RGBColor.from_string(accent)
+            if left_aligned:
+                paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
+
     # Convert to bytes
     doc_bytes = io.BytesIO()
     doc.save(doc_bytes)
@@ -833,24 +1041,25 @@ async def export_resume(
         raise HTTPException(status_code=404, detail="Resume not found")
     
     try:
-        filename = f"{resume.title or 'Resume'}.{format_type.lower()}"
+        import re as _re
+        base_name = _clean_name(ensure_candidate_name(resume, db)) or "Resume"
+        base_name = _re.sub(r"[^\w\s-]", "", base_name).strip().replace(" ", "_")
+        filename = f"{base_name}_Resume.{format_type.lower()}"
         
         if format_type.lower() == 'docx':
-            # Generate DOCX
             docx_content = generate_docx_resume(resume)
-            return FileResponse(
-                io.BytesIO(docx_content),
+            return Response(
+                content=docx_content,
                 media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                filename=filename
+                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
             )
-        
+
         elif format_type.lower() == 'pdf':
-            # Generate PDF
             pdf_content = generate_pdf_resume(resume)
-            return FileResponse(
-                io.BytesIO(pdf_content),
+            return Response(
+                content=pdf_content,
                 media_type="application/pdf",
-                filename=filename
+                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
             )
     
     except Exception as e:
@@ -885,26 +1094,27 @@ async def synthesize_resume_ai(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
         
-    # Prepare educational & experience details from profile
+    # Only use facts the user actually gave us. Never fabricate employers,
+    # schools, dates or descriptions — leave them blank for the user to fill.
     education = []
     if user.educational_qualification:
         education.append({
-            "school": "University Node",
             "degree": user.educational_qualification,
-            "field_of_study": "Software Engineering/Science",
-            "start_date": "2022",
-            "end_date": "2026"
+            "school": "",
+            "field_of_study": "",
+            "start_date": "",
+            "end_date": "",
         })
-        
+
     experience = []
     if user.current_company or user.profession:
         experience.append({
-            "company": user.current_company or "Enterprise Network",
-            "position": user.profession or "Tech Professional",
-            "start_date": "2025",
-            "end_date": "Present",
+            "company": user.current_company or "",
+            "position": user.profession or "",
+            "start_date": "",
+            "end_date": "",
             "is_current": True,
-            "description": user.bio or "Responsible for developing systems."
+            "description": user.bio or "",
         })
 
     # Pull GitHub repositories if requested and connected
@@ -920,7 +1130,7 @@ async def synthesize_resume_ai(
 Full Name: {user.full_name or "Professional"}
 Target Job: {request.target_job}
 LinkedIn Bio: {user.bio or ""}
-Experience: {user.profession or ""} at {user.current_company or "None"}
+Experience: {user.profession or ""} at {user.current_company or ""}
 Skills: {', '.join(user.primary_skills or [])}
 
 GITHUB PROJECTS FOR INCORPORATION (if any):
@@ -950,8 +1160,10 @@ Return a JSON object with these fields:
 }}
 
 Rules:
-- Formulate projects based on the GitHub data provided. Make them sound highly technical, emphasizing achievements.
-- Clean up and optimize the skills list.
+- Formulate projects ONLY from the GitHub data provided. Never invent repositories or technologies.
+- Do NOT invent employers, schools, dates, metrics or job titles that are not in the data above.
+- If no real experience data is given, return an empty "experience" array. Do NOT fill it with placeholders.
+- Use only skills present in the profile/GitHub data. Clean up and optimize the skills list.
 - Return ONLY valid JSON, no markdown."""
 
     try:
@@ -973,12 +1185,15 @@ Rules:
             created_from="built",
             template_id=request.template,
             title=f"{request.target_job} Resume",
+            candidate_name=user.full_name or "",
+            target_role=request.target_job or "",
             summary=result.get("professional_summary", ""),
             parsed_skills=json.dumps(result.get("skills", [])),
             parsed_education=json.dumps(education),
             parsed_experience=json.dumps(result.get("experience", [])),
             parsed_projects=json.dumps(result.get("projects", [])),
             parsed_certifications=json.dumps([]),
+            parsed_extracurricular=json.dumps([]),
             is_current=True,
             version_number=1,
             file_path="local_db"
@@ -1019,6 +1234,283 @@ async def rewrite_bullet(request: RewriteBulletRequest):
     from app.services.ai_service import rewrite_bullet_point
     suggestions = await rewrite_bullet_point(request.bullet_text, request.role)
     return {"suggestions": suggestions, "status": "success"}
+
+
+class ParseResumeTextRequest(BaseModel):
+    text: str
+    title: Optional[str] = "My Resume"
+    template: Optional[str] = "professional"
+    job_description: Optional[str] = None
+    candidate_name: Optional[str] = None
+    target_role: Optional[str] = None
+
+
+@router.post("/parse-text")
+async def parse_resume_text(
+    payload: ParseResumeTextRequest,
+    current_user_id: int = Depends(security_service.get_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """Create a resume from pasted resume text (no file upload needed)."""
+    if not payload.text or len(payload.text.strip()) < 20:
+        raise HTTPException(status_code=400, detail="Please paste at least a few lines of resume text")
+
+    parsed = await ResumeParsing.extract_structured_data_async(
+        payload.text, payload.job_description or ""
+    )
+    db.query(Resume).filter(
+        Resume.user_id == current_user_id, Resume.is_current == True
+    ).update({"is_current": False})
+
+    resume = Resume(
+        user_id=current_user_id,
+        original_filename=f"{payload.title}_Resume",
+        raw_text=payload.text,
+        title=payload.title or "My Resume",
+        candidate_name=payload.candidate_name or parsed.get("name") or "",
+        target_role=payload.target_role or "",
+        template_id=payload.template or "professional",
+        summary=parsed.get("summary", ""),
+        parsed_skills=json.dumps(parsed.get("skills", [])),
+        parsed_experience=json.dumps(parsed.get("experience", [])),
+        parsed_education=json.dumps(parsed.get("education", [])),
+        parsed_projects=json.dumps(parsed.get("projects", [])),
+        parsed_certifications=json.dumps(parsed.get("certifications", [])),
+        parsed_extracurricular=json.dumps(parsed.get("extracurricular", [])),
+        is_current=True,
+        version_number=1,
+    )
+    db.add(resume)
+    user = db.query(User).filter(User.id == current_user_id).first()
+    if user:
+        user.resume_text = payload.text
+    db.commit()
+    db.refresh(resume)
+    return {"status": "success", "resume_id": resume.id, "parsed_data": parsed}
+
+
+class ProfileImportRequest(BaseModel):
+    url: str
+    template: Optional[str] = "professional"
+    target_job: Optional[str] = None
+    job_description: Optional[str] = None
+    combine_with_resume_id: Optional[int] = None  # merge real data from an existing resume
+
+
+@router.post("/import-github")
+async def import_github_profile(
+    payload: ProfileImportRequest,
+    current_user_id: int = Depends(security_service.get_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """Build a structured resume from a real GitHub profile, optionally merged
+    with the user's existing resume. No invented facts."""
+    from app.services.profile_import_service import fetch_github_profile
+    from app.services.github_resume_builder import build_resume_from_github
+
+    try:
+        profile = await fetch_github_profile(payload.url)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    old_resume = None
+    if payload.combine_with_resume_id:
+        old = db.query(Resume).filter(
+            Resume.id == payload.combine_with_resume_id,
+            Resume.user_id == current_user_id,
+        ).first()
+        if not old:
+            raise HTTPException(status_code=404, detail="Existing resume not found")
+        old_resume = {
+            "raw_text": old.raw_text or "",
+            "professional_summary": old.summary or "",
+            "skills": json.loads(old.parsed_skills or "[]"),
+            "experience": json.loads(old.parsed_experience or "[]"),
+            "education": json.loads(old.parsed_education or "[]"),
+            "projects": json.loads(old.parsed_projects or "[]"),
+            "certifications": json.loads(old.parsed_certifications or "[]"),
+            "extracurricular": json.loads(old.parsed_extracurricular or "[]"),
+        }
+
+    shaped = await build_resume_from_github(
+        profile,
+        old_resume,
+        target_job=payload.target_job or "",
+        job_description=payload.job_description or "",
+    )
+
+    db.query(Resume).filter(
+        Resume.user_id == current_user_id, Resume.is_current == True
+    ).update({"is_current": False})
+
+    resume = Resume(
+        user_id=current_user_id,
+        original_filename=f"{profile.get('name', 'GitHub')}_Resume",
+        raw_text=json.dumps(shaped),
+        title=f"{profile.get('name', 'GitHub')} Resume",
+        candidate_name=profile.get("name", ""),
+        target_role=payload.target_job or "",
+        summary=shaped.get("professional_summary", ""),
+        template_id=payload.template or "professional",
+        parsed_skills=json.dumps(shaped.get("skills", [])),
+        parsed_experience=json.dumps(shaped.get("experience", [])),
+        parsed_education=json.dumps(shaped.get("education", [])),
+        parsed_projects=json.dumps(shaped.get("projects", [])),
+        parsed_certifications=json.dumps(shaped.get("certifications", [])),
+        parsed_extracurricular=json.dumps(shaped.get("extracurricular", [])),
+        is_current=True,
+        version_number=1,
+    )
+    db.add(resume)
+    db.commit()
+    db.refresh(resume)
+    return {
+        "status": "success",
+        "resume_id": resume.id,
+        "source": "github",
+        "profile_url": profile.get("profile_url"),
+        "socials": shaped.get("links", []),
+        "objective": shaped.get("professional_summary", ""),
+        "sections_needing_manual_input": shaped.get("sections_needing_input", []),
+        "combined_with_resume_id": payload.combine_with_resume_id,
+        "imported": {
+            "name": profile.get("name"),
+            "email": profile.get("email"),
+            "location": profile.get("location"),
+            "skills": shaped.get("skills", []),
+            "projects": shaped.get("projects", []),
+        },
+    }
+
+
+@router.post("/import-linkedin")
+async def import_linkedin_profile(
+    payload: ProfileImportRequest,
+    current_user_id: int = Depends(security_service.get_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """Create a resume from a real public LinkedIn profile URL."""
+    from app.services.profile_import_service import fetch_linkedin_profile
+
+    try:
+        profile = await fetch_linkedin_profile(payload.url)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    summary = profile.get("headline", "")
+    raw_parts = [
+        profile.get("name", ""),
+        summary,
+        f"LinkedIn: {profile.get('profile_url', '')}",
+    ]
+    if payload.target_job:
+        raw_parts.append(f"Target role: {payload.target_job}")
+
+    db.query(Resume).filter(
+        Resume.user_id == current_user_id, Resume.is_current == True
+    ).update({"is_current": False})
+
+    resume = Resume(
+        user_id=current_user_id,
+        original_filename=f"{profile.get('name', 'LinkedIn')}_Resume",
+        raw_text="\n".join(p for p in raw_parts if p),
+        title=f"{profile.get('name', 'LinkedIn')} Resume",
+        candidate_name=profile.get("name", ""),
+        target_role=payload.target_job or "",
+        summary=summary,
+        template_id=payload.template or "professional",
+        parsed_skills=json.dumps([]),
+        parsed_experience=json.dumps([]),
+        parsed_education=json.dumps([]),
+        parsed_projects=json.dumps([]),
+        parsed_certifications=json.dumps([]),
+        parsed_extracurricular=json.dumps([]),
+        is_current=True,
+        version_number=1,
+    )
+    db.add(resume)
+    db.commit()
+    db.refresh(resume)
+    return {
+        "status": "success",
+        "resume_id": resume.id,
+        "source": "linkedin",
+        "profile_url": profile.get("profile_url"),
+        "imported": {
+            "name": profile.get("name"),
+            "headline": summary,
+        },
+        "note": "Only public name and headline are available from a LinkedIn URL. Paste your profile text for full experience and skills.",
+    }
+
+
+class SectionRewriteRequest(BaseModel):
+    section: str  # summary | skills | experience | projects | education
+    role: Optional[str] = "Professional"
+    job_description: Optional[str] = None
+
+
+@router.post("/{resume_id}/section/ai-rewrite")
+async def ai_rewrite_section(
+    resume_id: int,
+    payload: SectionRewriteRequest,
+    current_user_id: int = Depends(security_service.get_user_from_token),
+    db: Session = Depends(get_db)
+):
+    """AI-rewrite a single resume section while preserving its structure."""
+    resume = db.query(Resume).filter(
+        Resume.id == resume_id,
+        Resume.user_id == current_user_id
+    ).first()
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+
+    section = payload.section.lower()
+    field_map = {
+        "summary": "summary",
+        "skills": "parsed_skills",
+        "experience": "parsed_experience",
+        "projects": "parsed_projects",
+        "education": "parsed_education",
+    }
+    if section not in field_map:
+        raise HTTPException(status_code=400, detail="Unsupported section")
+
+    field = field_map[section]
+    raw = getattr(resume, field)
+    if section == "summary":
+        current = raw or ""
+    else:
+        try:
+            current = json.loads(raw or "[]")
+        except (ValueError, TypeError):
+            current = []
+
+    try:
+        result = await ai_service.rewrite_resume_section(
+            section=section,
+            data=current,
+            role=payload.role or resume.title or "Professional",
+            job_description=payload.job_description,
+        )
+        new_value = result.get(section)
+
+        # Persist the rewritten section so the user doesn't lose it.
+        if section == "summary":
+            resume.summary = new_value if isinstance(new_value, str) else current
+        else:
+            setattr(resume, field, json.dumps(new_value if isinstance(new_value, list) else current))
+        resume.version_number += 1
+        resume.updated_at = datetime.utcnow()
+        db.commit()
+        db.refresh(resume)
+
+        return {"status": "success", "section": section, "data": new_value}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"AI rewrite failed: {str(e)}")
 
 
 class ParseLinkedinTextRequest(BaseModel):
@@ -1099,6 +1591,7 @@ Rules:
             parsed_experience=json.dumps(result.get("experience", [])),
             parsed_projects=json.dumps(result.get("projects", [])),
             parsed_certifications=json.dumps([]),
+            parsed_extracurricular=json.dumps([]),
             is_current=True,
             version_number=1
         )
@@ -1178,14 +1671,28 @@ Analyze the job description and the resume, then return a JSON object with:
 6. "jd_match_score_after": A number from 0-100 representing how well the resume would match after applying your suggested rewrites.
 
 Return ONLY valid JSON, no markdown fences or explanation.
+
+FAANG/MAANG QUALITY RULES (apply to every rewrite):
+- Lead with outcomes, not duties. Use XYZ: "Accomplished [X] as measured by [Y], by doing [Z]".
+- Quantify wherever the source data supports it (% improvement, $ impact, QPS, users, latency, team size). NEVER invent a metric not in the source.
+- Use strong action verbs (Built, Scaled, Reduced, Automated, Led) and concrete technologies/systems.
+- Maximum 5 bullets per role; prefer 3-4 high-impact ones. Remove generic adjectives and buzzwords.
+- Keep company, title and dates EXACTLY as provided. Reverse-chronological order only.
+- Mirror the JD's exact keywords naturally where truthful — do not keyword-stuff.
+- Keep standard ATS-safe headings and a single-column text-based structure.
 """
 
     try:
-        response = await ai_service.call_ai(prompt)
-        
-        # Parse AI response
-        result = json.loads(response)
-        
+        # _call_ai returns a parsed dict when expect_json=True; older providers
+        # may hand back a raw JSON string, so handle both shapes.
+        response = await ai_service._call_ai(prompt, expect_json=True)
+        if isinstance(response, dict):
+            result = response
+        elif isinstance(response, str):
+            result = json.loads(response)
+        else:
+            raise ValueError("AI returned an unsupported response format")
+
         return {
             "rewritten_experience": result.get("rewritten_experience", current_experience),
             "rewritten_summary": result.get("rewritten_summary", current_summary),

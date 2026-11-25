@@ -4,9 +4,10 @@ load_dotenv()
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.db import engine, Base
+import app.models  # noqa: F401  — registers all SQLAlchemy tables for create_all
 from app.models.job import JobListing
 from app.models.user import User
-from app.api import jobs, auth, resume, applications, interviews, hr_contacts, users, github, ats, cover_letter
+from app.api import jobs, auth, resume, applications, interviews, hr_contacts, users, github, ats, cover_letter, organizations, billing
 from sqlalchemy import inspect, text
 
 # ──────────────────────────────────────────────────────────────────
@@ -17,6 +18,10 @@ from sqlalchemy import inspect, text
 _db_ready = False
 try:
     Base.metadata.create_all(bind=engine)
+    from app.core.schema_sync import sync_missing_columns
+    _added = sync_missing_columns(engine, Base.metadata)
+    if _added:
+        print(f"[STARTUP] ✅ Added missing columns: {_added}")
     _db_ready = True
     print("[STARTUP] ✅ Database tables created/verified successfully")
 except Exception as db_err:
@@ -41,11 +46,15 @@ app = FastAPI(
     version="1.0.0",
 )
 
-# CORS — allow all origins for production demo stability
+# CORS — set CORS_ORIGINS (comma-separated) in production; credentials are
+# only enabled when origins are explicit, per browser/CORS security rules.
+import os as _os
+_raw_origins = _os.getenv("CORS_ORIGINS", "")
+_allowed_origins = [o.strip() for o in _raw_origins.split(",") if o.strip()] or ["*"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_allowed_origins,
+    allow_credentials=_allowed_origins != ["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -63,6 +72,9 @@ app.include_router(hr_contacts.router, prefix=API_PREFIX)
 app.include_router(github.router, prefix=API_PREFIX)
 app.include_router(ats.router, prefix=API_PREFIX)
 app.include_router(cover_letter.router, prefix=API_PREFIX)
+app.include_router(organizations.router, prefix=API_PREFIX)
+app.include_router(organizations.verifications_router, prefix=API_PREFIX)
+app.include_router(billing.router, prefix=API_PREFIX)
 
 
 @app.get("/health")

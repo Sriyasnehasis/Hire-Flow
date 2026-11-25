@@ -1,48 +1,135 @@
 "use client";
 
+import { useCallback, useEffect, useState } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
-import { CreditCard, Zap, ShieldCheck, Globe, Star } from "lucide-react";
+import { apiFetch } from "@/lib/api";
+import { Check, Sparkles } from "lucide-react";
+import { toast } from "react-hot-toast";
+
+const PLANS = [
+  {
+    id: "free",
+    name: "Standard Node",
+    price: "$0",
+    credits: 25,
+    features: ["5 resume templates", "Job board access", "25 AI credits / month", "Application tracker"],
+  },
+  {
+    id: "pro",
+    name: "Pro Cluster",
+    price: "$29",
+    credits: 500,
+    features: ["All resume templates", "Unlimited JD tailoring", "500 AI credits / month", "Interview coaching", "Skill gap analysis"],
+    popular: true,
+  },
+  {
+    id: "institutional",
+    name: "Institutional",
+    price: "$99",
+    credits: 5000,
+    features: ["Everything in Pro", "Branded templates", "Cohort analytics", "Verified credentials", "5,000 AI credits / month"],
+  },
+];
 
 export default function BillingPage() {
+  const [summary, setSummary] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await apiFetch("/billing/summary");
+      if (res.ok) setSummary(await res.json());
+    } catch (err) {
+      console.error(err);
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const selectPlan = async (plan: string) => {
+    setBusy(true);
+    try {
+      const res = await apiFetch("/billing/select-plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ plan }),
+      });
+      if (!res.ok) throw new Error("Could not change plan");
+      toast.success("Plan updated");
+      await load();
+    } catch (err: any) {
+      toast.error(err.message || "Plan change failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <DashboardLayout>
-      <div className="max-w-5xl mx-auto py-12">
-        <h1 className="text-4xl font-black text-white uppercase tracking-tighter mb-12">
-          SUBSCRIPTION <span className="outline-text opacity-40">MESH</span>
-        </h1>
-        
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-          {[
-            { name: "Standard Node", price: "0", color: "white", icon: Globe, current: true },
-            { name: "Pro Cluster", price: "29", color: "#00E5FF", icon: Zap, popular: true },
-            { name: "Institutional", price: "99", color: "#00FFB3", icon: ShieldCheck },
-          ].map((plan, i) => (
-            <div key={i} className={`glass-card p-10 flex flex-col items-center text-center relative overflow-hidden ${plan.popular ? 'border-[#00E5FF]/40 shadow-[0_0_40px_rgba(0,229,255,0.1)]' : 'border-white/5'}`}>
-              {plan.popular && (
-                <div className="absolute top-4 right-[-30px] rotate-45 bg-[#00E5FF] text-black text-[8px] font-black uppercase py-1 px-10 tracking-[0.2em] shadow-xl">
-                  Popular
+    <DashboardLayout title="Billing">
+      <div className="max-w-6xl mx-auto py-12 space-y-10">
+        <div>
+          <h1 className="text-4xl font-display font-black text-text">Plans & Usage</h1>
+          <p className="text-sm text-text-muted mt-2">
+            Current plan: <span className="text-accent font-bold capitalize">{summary?.plan || "—"}</span>
+            {summary && <> · {summary.ai_credits} AI credits remaining</>}
+          </p>
+          {summary?.usage && (
+            <p className="text-[11px] text-text-muted mt-1">
+              {summary.usage.resumes} resumes · {summary.usage.applications} applications · {summary.usage.interviews} interviews
+            </p>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {PLANS.map((plan) => {
+            const active = summary?.plan === plan.id;
+            return (
+              <div
+                key={plan.id}
+                className={`glass-card bg-bg-surface border p-8 space-y-6 relative ${
+                  plan.popular ? "border-accent/50" : "border-border"
+                }`}
+              >
+                {plan.popular && (
+                  <span className="absolute top-5 right-5 px-2 py-1 bg-accent text-bg-surface rounded-md text-[9px] font-black uppercase tracking-widest">
+                    Popular
+                  </span>
+                )}
+                <div>
+                  <h2 className="text-sm font-black uppercase tracking-widest text-text flex items-center gap-2">
+                    {plan.popular && <Sparkles size={14} className="text-accent" />}
+                    {plan.name}
+                  </h2>
+                  <p className="text-4xl font-black text-text mt-4">{plan.price}<span className="text-xs text-text-muted font-bold"> / month</span></p>
                 </div>
-              )}
-              <div className="w-16 h-16 rounded-2xl bg-white/5 flex items-center justify-center mb-6 shadow-2xl" style={{ color: plan.color }}>
-                <plan.icon size={32} />
+                <ul className="space-y-2">
+                  {plan.features.map((f) => (
+                    <li key={f} className="flex items-start gap-2 text-xs text-text-muted">
+                      <Check size={13} className="text-accent mt-0.5 shrink-0" /> {f}
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  onClick={() => selectPlan(plan.id)}
+                  disabled={busy || active}
+                  className={`w-full py-3 rounded-xl text-xs font-black uppercase tracking-widest transition-all ${
+                    active
+                      ? "bg-accent-soft text-accent cursor-default"
+                      : "bg-accent text-bg-surface hover:brightness-110 disabled:opacity-50"
+                  }`}
+                >
+                  {active ? "Current plan" : `Switch to ${plan.name}`}
+                </button>
               </div>
-              <h3 className="text-xl font-black text-white uppercase tracking-tight mb-2">{plan.name}</h3>
-              <div className="flex items-baseline gap-1 mb-8">
-                 <span className="text-3xl font-black text-white">${plan.price}</span>
-                 <span className="text-[9px] font-black text-white/20 uppercase">/cycle</span>
-              </div>
-              <ul className="space-y-4 mb-10 w-full text-left">
-                 {[1,2,3,4].map(f => (
-                   <li key={f} className="flex items-center gap-3 text-[9px] font-bold text-white/40 uppercase tracking-tighter">
-                      <Star size={10} className="text-[#00E5FF]" /> Active Feature Node {f}
-                   </li>
-                 ))}
-              </ul>
-              <button className={`w-full py-4 rounded-xl font-black text-[10px] uppercase tracking-[0.3em] transition-all ${plan.current ? 'bg-white/5 text-white/20 cursor-default' : 'glow-button'}`}>
-                 {plan.current ? "Current_Node" : "INITIALIZE_LINK"}
-              </button>
-            </div>
-          ))}
+            );
+          })}
+        </div>
+
+        <div className="glass-card bg-bg-raised/40 border border-border p-6 text-center space-y-2">
+          <p className="text-xs font-bold text-text">Online payment checkout is not enabled yet.</p>
+          <p className="text-[11px] text-text-muted">
+            Plan selection is recorded so usage limits can be enforced. Connect Stripe keys to enable real billing.
+          </p>
         </div>
       </div>
     </DashboardLayout>

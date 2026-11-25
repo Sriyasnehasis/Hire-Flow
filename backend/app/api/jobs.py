@@ -11,6 +11,7 @@ from app.services.adzuna import fetch_india_jobs
 from pydantic import BaseModel
 from typing import Optional, List
 import datetime
+import json
 
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
 
@@ -213,6 +214,17 @@ async def sync_live_jobs_to_db(
     if request.max_results < 1 or request.max_results > 100:
         raise HTTPException(status_code=400, detail="max_results must be between 1 and 100")
 
+    # Cache aggregator calls for 1 hour. Without this, every page load re-hits
+    # Adzuna/RemoteOK/etc. and trips their rate limits, which looks like a hang.
+    from app.core.redis_client import redis_client
+    cache_key = f"jobs:sync:{request.keyword.lower()}:{request.location.lower()}"
+    cached = redis_client.get(cache_key)
+    if cached:
+        try:
+            return json.loads(cached)
+        except (ValueError, TypeError):
+            pass
+
     from app.services.job_aggregator import fetch_aggregated_jobs
     jobs = await fetch_aggregated_jobs(keyword=request.keyword, location=request.location)
     jobs = jobs[: request.max_results]
@@ -255,7 +267,7 @@ async def sync_live_jobs_to_db(
 
     db.commit()
 
-    return {
+    result = {
         "status": "success",
         "query": request.keyword,
         "location": request.location,
@@ -263,6 +275,8 @@ async def sync_live_jobs_to_db(
         "created": created,
         "skipped": skipped,
     }
+    redis_client.set(cache_key, json.dumps(result), ex=3600)
+    return result
 
 
 @router.post("/save-and-apply")

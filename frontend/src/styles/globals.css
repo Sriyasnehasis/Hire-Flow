@@ -180,3 +180,77 @@
   color: var(--accent);
 }
 
+/* ─── Nav link hover underline ─────────────────────────────────────────────── */
+.nav-link {
+  position: relative;
+  display: inline-block;
+}
+.nav-link::after {
+  content: "";
+  position: absolute;
+  bottom: -2px;
+  left: 0;
+  width: 0;
+  height: 1.5px;
+  background-color: var(--accent);
+  transition: width 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.nav-link:hover::after {
+  width: 100%;
+}
+
+/* ─── CTA Button micro-lift ─────────────────────────────────────────────────── */
+.btn-lift {
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+              box-shadow 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.btn-lift:hover {
+  transform: translateY(-2px) scale(1.015);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.1);
+}
+.btn-lift:active {
+  transform: translateY(0) scale(0.98);
+  box-shadow: none;
+}
+
+/* ─── Feature card hover elevation ──────────────────────────────────────────── */
+.feature-card {
+  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+              border-color 0.3s ease,
+              box-shadow 0.3s ease;
+}
+.feature-card:hover {
+  transform: translateY(-6px);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.06);
+}
+
+/* ─── Scroll-triggered reveal (JS-free fallback via @keyframes + IntersectionObserver) */
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.reveal {
+  opacity: 0;
+}
+.reveal.in-view {
+  animation: fade-up 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* ─── Mobile nav drawer focus-trap scroll lock ───────────────────────────────── */
+body.nav-open {
+  overflow: hidden;
+}
+
+/* ─── Prevent CLS on nav pill ──────────────────────────────────────────────── */
+.nav-pill {
+  contain: layout style;
+  will-change: transform, opacity;
+}
+

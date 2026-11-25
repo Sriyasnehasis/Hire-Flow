@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
+import { useAuthStore } from "@/hooks/useAuth";
 import { 
   Briefcase, 
   TrendingUp, 
@@ -211,12 +212,12 @@ export default function OnboardingPage() {
 
       if (res1.ok && res2.ok) {
         const localUser = JSON.parse(localStorage.getItem("user") || "{}");
-        localStorage.setItem("user", JSON.stringify({ 
-          ...localUser, 
+        useAuthStore.getState().setUser({
+          ...localUser,
           profession: selectedField,
           preferred_roles: selectedRoles,
           years_of_experience: experienceYears
-        }));
+        });
         router.push("/dashboard");
       } else {
         alert("Failed to save onboarding selections.");

@@ -19,9 +19,10 @@ class Settings(BaseSettings):
     )
     
     # App Settings
-    APP_NAME: str = "ExtractResume AI"
-    APP_VERSION: str = "0.1.0"
+    APP_NAME: str = "CareerZene"
+    APP_VERSION: str = "1.0.0"
     DEBUG: bool = os.getenv("DEBUG", "True").lower() == "true"
+    ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
     
     # Database Settings
     POSTGRES_URL: str = os.getenv("POSTGRES_URL", "postgresql://user:password@localhost/extractresume")
@@ -60,7 +61,15 @@ class Settings(BaseSettings):
     
 @lru_cache()
 def get_settings():
-    """Get settings instance (cached)"""
-    return Settings()
+    """Get settings instance (cached), with production safety checks."""
+    loaded = Settings()
+    if loaded.ENVIRONMENT.lower() == "production":
+        if loaded.SECRET_KEY == "your-secret-key-change-in-production":
+            raise RuntimeError(
+                "SECRET_KEY must be set to a strong random value in production."
+            )
+        if loaded.DEBUG:
+            raise RuntimeError("DEBUG must be false in production.")
+    return loaded
 
 settings = get_settings()

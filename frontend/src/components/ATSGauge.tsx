@@ -40,7 +40,7 @@ export function ATSGauge({ score, size = 160 }: { score: number, size?: number }
       </svg>
       <div className="absolute top-[40%] flex flex-col items-center">
         <span className="text-3xl font-display font-black leading-none">{score}</span>
-        <span className="text-[10px] font-black uppercase tracking-widest text-text-muted mt-1">JD Match</span>
+        <span className="text-[10px] font-black uppercase tracking-widest text-text-muted mt-1">Resume Score</span>
       </div>
     </div>
   );

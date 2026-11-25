@@ -145,5 +145,104 @@ class ResumeParsing:
         return experience[:5]  # Return top 5 entries
 
 
+    # ── AI-powered structured extraction ────────────────────────────────
+    @staticmethod
+    def _normalize(parsed: Dict[str, Any]) -> Dict[str, Any]:
+        """Coerce whatever the model returns into the shapes the editor expects."""
+        def as_dict_list(value: Any, text_keys: tuple) -> list:
+            if not isinstance(value, list):
+                return []
+            out = []
+            for item in value:
+                if isinstance(item, dict):
+                    out.append({k: str(item.get(k, "") or "") for k in text_keys})
+                elif isinstance(item, str) and item.strip():
+                    out.append({text_keys[0]: item.strip()})
+            return out
+
+        return {
+            "name": str(parsed.get("name") or ""),
+            "summary": str(parsed.get("summary") or ""),
+            "skills": [str(s).strip() for s in (parsed.get("skills") or []) if str(s).strip()],
+            "experience": as_dict_list(
+                parsed.get("experience"),
+                ("position", "company", "start_date", "end_date", "description"),
+            ),
+            "education": as_dict_list(
+                parsed.get("education"),
+                ("degree", "school", "start_date", "end_date"),
+            ),
+            "projects": as_dict_list(
+                parsed.get("projects"),
+                ("name", "description", "link"),
+            ),
+            "certifications": as_dict_list(
+                parsed.get("certifications"),
+                ("name", "issuer"),
+            ),
+        }
+
+    @staticmethod
+    async def extract_structured_data_async(
+        text: str, target_role: str = ""
+    ) -> Dict[str, Any]:
+        """Parse raw resume text into editor-ready sections using the AI gateway.
+
+        Falls back to the legacy regex extractor when no provider is configured.
+        """
+        from app.services.ai_service import (
+            _call_ai,
+            GEMINI_AVAILABLE,
+            GROQ_AVAILABLE,
+            OPENROUTER_AVAILABLE,
+        )
+
+        if GEMINI_AVAILABLE or GROQ_AVAILABLE or OPENROUTER_AVAILABLE:
+            role_hint = f"\nThe candidate is targeting this role: {target_role}\n" if target_role else ""
+            prompt = f"""You are a precise resume parser. Extract structured data from the resume text below.
+{role_hint}
+RESUME TEXT:
+{text[:12000]}
+
+Return ONLY valid JSON with exactly this structure:
+{{
+  "name": "<person's full name as written in the resume>",
+  "summary": "<professional summary, or empty string>",
+  "skills": ["skill1", "skill2"],
+  "experience": [
+    {{"position": "Job title", "company": "Company", "start_date": "YYYY-MM", "end_date": "YYYY-MM or Present", "description": "responsibilities and achievements"}}
+  ],
+  "education": [
+    {{"degree": "Degree name", "school": "Institution", "start_date": "YYYY", "end_date": "YYYY"}}
+  ],
+  "projects": [
+    {{"name": "Project name", "description": "what it does", "link": "URL or empty"}}
+  ],
+  "certifications": [
+    {{"name": "Certification", "issuer": "Issuing body"}}
+  ]
+}}
+
+Rules:
+- Use ONLY information present in the resume. Never invent employers, schools, dates or metrics.
+- If a field is not present, use an empty string or empty array.
+- Keep description text concise but preserve numbers and keywords.
+- Return ONLY valid JSON, no markdown, no explanation."""
+            try:
+                result = await _call_ai(prompt, expect_json=True)
+                if isinstance(result, dict) and any(
+                    k in result for k in ("summary", "experience", "education", "skills")
+                ):
+                    return ResumeParsing._normalize(result)
+            except Exception:
+                pass  # fall through to regex fallback
+
+        legacy = ResumeParsing.extract_structured_data(text)
+        legacy["summary"] = ""
+        legacy["name"] = ""
+        legacy["projects"] = []
+        return ResumeParsing._normalize(legacy)
+
+
 # Initialize instance
 resume_parser = ResumeParsing()

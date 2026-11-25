@@ -16,7 +16,9 @@ class Resume(Base):
     # Resume Builder fields
     created_from = Column(String, default="uploaded")  # "uploaded" or "built"
     template_id = Column(String, nullable=True)  # Template used (modern, professional, creative, etc.)
-    title = Column(String, nullable=True)  # Resume title (e.g., "Full Stack Developer Resume")
+    title = Column(String, nullable=True)
+    candidate_name = Column(String, nullable=True)  # person's real name for document headers
+    target_role = Column(String, nullable=True)     # role shown under the name  # Resume title (e.g., "Full Stack Developer Resume")
     summary = Column(Text, nullable=True)  # Professional summary
     
     # Structured sections (JSON format)
@@ -24,6 +26,7 @@ class Resume(Base):
     parsed_experience = Column(String, nullable=True)  # JSON string or text
     parsed_skills = Column(String, nullable=True)  # JSON string or text
     parsed_certifications = Column(String, nullable=True)  # JSON string
+    parsed_extracurricular = Column(String, nullable=True)  # JSON string
     parsed_projects = Column(String, nullable=True)  # JSON string for portfolio projects
     
     # Metadata

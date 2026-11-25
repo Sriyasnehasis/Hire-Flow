@@ -21,11 +21,14 @@ import {
   Command as CommandIcon,
   Bell,
   Loader2,
+  Building2,
 } from "lucide-react";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 import { CommandBar } from "@/components/CommandBar";
 import { FloatingActionRing } from "@/components/FloatingActionRing";
 import { SiteLogo } from "@/components/SiteLogo";
+import { useAuthStore } from "@/hooks/useAuth";
+import { apiFetch } from "@/lib/api";
 
 const navSections = [
   {
@@ -51,14 +54,23 @@ const navSections = [
       { href: "/hr-contacts", label: "HR Discovery", icon: Users },
     ],
   },
+  {
+    title: "Workspace",
+    items: [
+      { href: "/institution", label: "Institution", icon: Building2 },
+    ],
+  },
 ];
 
 export default function DashboardLayout({
   children,
   title,
+  fullWidth = false,
 }: {
   children: React.ReactNode;
   title?: string;
+  /** Workspace pages (e.g. the Resume Studio) need every pixel beside the sidebar. */
+  fullWidth?: boolean;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -67,12 +79,11 @@ export default function DashboardLayout({
   const [isMac, setIsMac] = useState(false);
   const [careerHealth, setCareerHealth] = useState<number | null>(null);
 
-  const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-  const apiBase = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawApiUrl}/api/v1`;
-
   const [apiWakingUp, setApiWakingUp] = useState(false);
 
   useEffect(() => {
+    // Any code path that writes auth to localStorage directly gets synced here.
+    useAuthStore.getState().hydrateAuth();
     setIsMac(navigator.userAgent.indexOf("Mac") !== -1);
     const token = localStorage.getItem("token");
     const raw = localStorage.getItem("user");
@@ -87,60 +98,55 @@ export default function DashboardLayout({
       ? `CareerZene | ${title}`
       : `CareerZene | Welcome, ${name}`;
 
-    // Verify token validity and compute real career health score
-    fetch(`${apiBase}/users/me`, {
-      headers: { Authorization: `Bearer ${token}` }
-    }).then(async res => {
-      if (res.status === 401) {
-        localStorage.removeItem("token");
-        localStorage.removeItem("user");
-        router.push("/auth/login");
-        return;
-      }
-      if (res.ok) {
-        const me = await res.json();
-        // Calculate profile completeness score
+    // Verify token validity and compute real career health score.
+    // Timeouts are essential: a sleeping backend must not leave this at "Loading..." forever.
+    (async () => {
+      try {
+        const meRes = await apiFetch("/users/me", { timeoutMs: 12000 });
+        if (meRes.status === 401) {
+          useAuthStore.getState().logout();
+          router.push("/auth/login");
+          return;
+        }
+        if (!meRes.ok) throw new Error("Profile check failed");
+        const me = await meRes.json();
+
         const checks = [
-          !!me.full_name,           // 12 pts
-          !!me.email,               // 12 pts
-          !!me.profession,          // 15 pts
-          !!me.bio,                 // 10 pts
-          !!me.linkedin_url,        // 8 pts
-          !!me.phone,               // 8 pts
+          !!me.full_name,
+          !!me.email,
+          !!me.profession,
+          !!me.bio,
+          !!me.linkedin_url,
+          !!me.phone,
         ];
         const weights = [12, 12, 15, 10, 8, 8];
         let score = checks.reduce((acc, ok, i) => acc + (ok ? weights[i] : 0), 0);
 
-        // Fetch profile-data for extra checks (resume, skills, roles, experience)
         try {
-          const pdRes = await fetch(`${apiBase}/users/me/profile-data`, {
-            headers: { Authorization: `Bearer ${token}` }
-          });
+          const pdRes = await apiFetch("/users/me/profile-data", { timeoutMs: 8000 });
           if (pdRes.ok) {
             const pd = await pdRes.json();
-            if (pd.years_of_experience > 0) score += 8;    // 8 pts
-            if (pd.preferred_roles?.length > 0) score += 9;  // 9 pts
-            if (pd.primary_skills?.length > 0) score += 9;   // 9 pts
+            if (pd.years_of_experience > 0) score += 8;
+            if (pd.preferred_roles?.length > 0) score += 9;
+            if (pd.primary_skills?.length > 0) score += 9;
           }
-        } catch (_) { /* ignore */ }
+        } catch (_) { /* optional check */ }
 
-        // Fetch resumes for extra resume-upload bonus
         try {
-          const rvRes = await fetch(`${apiBase}/resume/list`, {
-            headers: { Authorization: `Bearer ${token}` }
-          });
+          const rvRes = await apiFetch("/resumes", { timeoutMs: 8000 });
           if (rvRes.ok) {
             const rv = await rvRes.json();
             const hasResume = Array.isArray(rv) ? rv.length > 0 : (rv?.resumes?.length > 0);
-            if (hasResume) score += 9; // 9 pts for having a resume
+            if (hasResume) score += 9;
           }
-        } catch (_) { /* ignore */ }
+        } catch (_) { /* optional check */ }
 
         setCareerHealth(Math.min(score, 100));
+      } catch (err) {
+        console.log("Career health check failed:", err);
+        setCareerHealth(-1); // sentinel: unavailable
       }
-    }).catch(err => {
-      console.log("Token validation check failed:", err);
-    });
+    })();
 
     // Cold-start wakeup logic
     let isMounted = true;
@@ -148,18 +154,20 @@ export default function DashboardLayout({
       if (isMounted) setApiWakingUp(true);
     }, 2000);
 
-    fetch(`${apiBase}/health`)
+    apiFetch("/health", { timeoutMs: 12000 })
       .then(() => {
         clearTimeout(wakeTimer);
         if (isMounted) setApiWakingUp(false);
       })
       .catch((err) => {
         console.log("Health check failed:", err);
+        clearTimeout(wakeTimer);
+        if (isMounted) setApiWakingUp(false);
       });
 
     // Keep-alive pinger: hits the backend health endpoint every 14 minutes (840,000 ms)
     const pingInterval = setInterval(() => {
-      fetch(`${apiBase}/health`).catch((err) => console.log("Keep-alive ping failed:", err));
+      apiFetch("/health", { timeoutMs: 12000 }).catch(() => {});
     }, 840000);
 
     return () => {
@@ -167,7 +175,7 @@ export default function DashboardLayout({
       clearTimeout(wakeTimer);
       clearInterval(pingInterval);
     };
-  }, [title, router, apiBase]);
+  }, [title, router]);
 
   const isActive = (href: string) => pathname === href;
 
@@ -240,7 +248,9 @@ export default function DashboardLayout({
             <span className="text-[9px] font-black text-text-muted uppercase tracking-widest">
               Career Health
             </span>
-            {careerHealth !== null ? (
+            {careerHealth === -1 ? (
+              <span className="text-[9px] text-text-muted">Unavailable</span>
+            ) : careerHealth !== null ? (
               <span className={`text-[10px] font-bold ${
                 careerHealth >= 75 ? "text-accent" : careerHealth >= 50 ? "text-yellow-500" : "text-red-400"
               }`}>{careerHealth}%</span>
@@ -251,15 +261,15 @@ export default function DashboardLayout({
           <div className="w-full h-1.5 bg-border rounded-full overflow-hidden">
             <motion.div
               initial={{ width: 0 }}
-              animate={{ width: careerHealth !== null ? `${careerHealth}%` : "0%" }}
+              animate={{ width: careerHealth !== null && careerHealth >= 0 ? `${careerHealth}%` : "0%" }}
               transition={{ duration: 0.8, ease: "easeOut" }}
               className={`h-full rounded-full ${
-                careerHealth !== null && careerHealth < 50 ? "bg-red-400" :
-                careerHealth !== null && careerHealth < 75 ? "bg-yellow-500" : "bg-accent"
+                careerHealth !== null && careerHealth >= 0 && careerHealth < 50 ? "bg-red-400" :
+                careerHealth !== null && careerHealth >= 0 && careerHealth < 75 ? "bg-yellow-500" : "bg-accent"
               }`}
             />
           </div>
-          {careerHealth !== null && careerHealth < 75 && (
+          {careerHealth !== null && careerHealth >= 0 && careerHealth < 75 && (
             <p className="text-[8px] text-text-muted mt-1.5">Complete your profile to improve score</p>
           )}
         </div>
@@ -329,7 +339,7 @@ export default function DashboardLayout({
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto p-8 lg:p-12">
+        <main className={`flex-1 overflow-y-auto ${fullWidth ? "" : "p-8 lg:p-12"}`}>
           {apiWakingUp && (
             <motion.div
               initial={{ opacity: 0, y: -10 }}
@@ -344,7 +354,7 @@ export default function DashboardLayout({
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-            className="max-w-6xl mx-auto"
+            className={fullWidth ? "w-full" : "max-w-6xl mx-auto"}
           >
             {children}
           </motion.div>

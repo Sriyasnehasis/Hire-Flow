@@ -24,6 +24,7 @@ export default function InterviewsPage() {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [selectedRole, setSelectedRole] = useState("senior_dev");
+  const [industry, setIndustry] = useState("");
 
   // Local speech processing states
   const [recognition, setRecognition] = useState<any>(null);
@@ -33,7 +34,12 @@ export default function InterviewsPage() {
     wpm: 0,
     fillerCount: 0,
     wordCount: 0,
-    duration: 0
+    duration: 0,
+    pacingLabel: undefined as string | undefined,
+    pacingScore: undefined as number | undefined,
+    clarityScore: undefined as number | undefined,
+    deliveryScore: undefined as number | undefined,
+    deliveryTips: undefined as string[] | undefined,
   });
 
   // History & Final Report States
@@ -65,13 +71,21 @@ export default function InterviewsPage() {
   const handleStartInterview = async () => {
     setLoading(true);
     setFinalReport(null);
-    setSpeechMetrics({ wpm: 0, fillerCount: 0, wordCount: 0, duration: 0 });
+    setSpeechMetrics({
+      wpm: 0, fillerCount: 0, wordCount: 0, duration: 0,
+      pacingLabel: undefined, pacingScore: undefined,
+      clarityScore: undefined, deliveryScore: undefined, deliveryTips: undefined,
+    });
     setTranscript("");
     try {
       const res = await fetch(`${apiBase}/interviews/start-session`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ role: selectedRole, interview_type: "voice" }),
+        body: JSON.stringify({
+          role: selectedRole,
+          interview_type: "voice",
+          industry: industry.trim() || undefined,
+        }),
       });
       if (!res.ok) throw new Error("Failed");
       const data = await res.json();
@@ -140,12 +154,13 @@ export default function InterviewsPage() {
           }
         });
 
-        setSpeechMetrics({
+        setSpeechMetrics((prev) => ({
+          ...prev,
           wpm: wpmVal,
           fillerCount,
           wordCount,
           duration: durationSec
-        });
+        }));
       };
 
       rec.onerror = (e: any) => {
@@ -312,6 +327,26 @@ export default function InterviewsPage() {
                 </div>
               </div>
 
+              {/* Named delivery metrics — replacing an ambiguous single percentage */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-10">
+                {[
+                  ["Content Relevance", `${finalReport.overall_score ?? 0}/10`],
+                  ["Pacing", speechMetrics.pacingLabel || `${speechMetrics.wpm || 0} WPM`],
+                  ["Clarity", `${speechMetrics.clarityScore ?? 0}/10`],
+                  ["Delivery", `${speechMetrics.deliveryScore ?? 0}/10`],
+                ].map(([label, value]) => (
+                  <div key={label} className="bg-[var(--bg-raised)] border border-border rounded-xl p-4 text-center">
+                    <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">{label}</p>
+                    <p className="text-lg font-black text-accent mt-1 capitalize">{value}</p>
+                  </div>
+                ))}
+                {speechMetrics.deliveryTips?.[0] && (
+                  <p className="col-span-full text-[10px] text-text-muted">
+                    💡 {speechMetrics.deliveryTips[0]}
+                  </p>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8 mb-10">
                 <div className="space-y-4">
                   <h3 className="text-xs font-black uppercase tracking-widest text-accent">Strengths</h3>
@@ -437,6 +472,22 @@ export default function InterviewsPage() {
                       <option value="accountant">Accountant</option>
                     </optgroup>
                   </select>
+                </div>
+
+                <div className="space-y-3 mb-10 relative z-10 max-w-sm">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-[var(--text-muted)] block">
+                    Industry <span className="normal-case font-normal tracking-normal">(optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={industry}
+                    onChange={(e) => setIndustry(e.target.value)}
+                    placeholder="e.g. Healthcare, Finance, SaaS"
+                    className="w-full bg-[var(--bg-raised)] border border-[var(--border)] rounded-xl py-3 px-4 text-xs font-bold text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] transition-all"
+                  />
+                  <p className="text-[9px] text-[var(--text-muted)] leading-relaxed">
+                    Tailors the questions to your field. Defaults to the career path you picked at onboarding.
+                  </p>
                 </div>
 
                 <motion.button

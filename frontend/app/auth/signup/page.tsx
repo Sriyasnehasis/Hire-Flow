@@ -15,6 +15,7 @@ import {
 } from "@tabler/icons-react";
 import { SiteLogo } from "@/components/SiteLogo";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
+import { useAuthStore } from "@/hooks/useAuth";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -53,7 +54,8 @@ export default function SignupPage() {
 
       if (res.ok) {
         const data = await res.json();
-        localStorage.setItem("token", data.access_token);
+        // Keep the zustand store and localStorage in sync (single source of truth).
+        useAuthStore.getState().setToken(data.access_token);
         
         // Retrieve full user profile
         try {
@@ -61,19 +63,18 @@ export default function SignupPage() {
             headers: { Authorization: `Bearer ${data.access_token}` },
           });
           if (userRes.ok) {
-            const userData = await userRes.json();
-            localStorage.setItem("user", JSON.stringify(userData));
+            useAuthStore.getState().setUser(await userRes.json());
           } else {
-            localStorage.setItem("user", JSON.stringify({ 
+            useAuthStore.getState().setUser({
               full_name: formData.full_name,
-              email: formData.email 
-            }));
+              email: formData.email,
+            });
           }
         } catch {
-          localStorage.setItem("user", JSON.stringify({ 
+          useAuthStore.getState().setUser({
             full_name: formData.full_name,
-            email: formData.email 
-          }));
+            email: formData.email,
+          });
         }
 
         router.push("/auth/onboarding");

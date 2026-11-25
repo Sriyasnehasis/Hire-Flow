@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from app.core.db import get_db
@@ -175,6 +176,32 @@ async def update_profile_data(
         certifications=user.certifications or [],
     )
 
+class PasswordChangeRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@router.post("/me/password")
+def change_password(
+    payload: PasswordChangeRequest,
+    current_user_id: int = Depends(security_service.get_user_from_token),
+    db: Session = Depends(get_db),
+):
+    """Change the signed-in user's password."""
+    user = db.query(User).filter(User.id == current_user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if not user.password_hash or not security_service.verify_password(
+        payload.current_password, user.password_hash
+    ):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    if len(payload.new_password) < 8:
+        raise HTTPException(status_code=400, detail="New password must be at least 8 characters")
+    user.password_hash = security_service.hash_password(payload.new_password)
+    db.commit()
+    return {"status": "success", "message": "Password updated"}
+
+
 @router.post("/me/profile-pic")
 async def upload_profile_picture(
     file: dict,
@@ -191,10 +218,31 @@ async def delete_account(
     current_user_id: int = Depends(security_service.get_user_from_token),
     db: Session = Depends(get_db),
 ):
-    """Delete user account"""
+    """Delete user account and every row that references it.
+
+    Several related tables have NOT NULL user_id columns with no ORM cascade,
+    so deleting the User alone raises IntegrityError. Remove dependants first
+    in explicit order, then delete the user.
+    """
     user = db.query(User).filter(User.id == current_user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+
+    uid = {"uid": current_user_id}
+    for table in [
+        "email_logs",
+        "email_templates",
+        "hr_contacts",
+        "verifications",
+        "organization_members",
+        "interview_session_reports",
+        "job_applications",
+        "resumes",
+    ]:
+        db.execute(text(f"DELETE FROM {table} WHERE user_id = :uid"), uid)
+    # Credentials this user reviewed, and institutions they created.
+    db.execute(text("DELETE FROM verifications WHERE reviewed_by = :uid"), uid)
+    db.execute(text("UPDATE organizations SET created_by = NULL WHERE created_by = :uid"), uid)
 
     db.delete(user)
     db.commit()

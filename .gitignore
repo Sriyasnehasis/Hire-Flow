@@ -154,3 +154,8 @@ logs/
 uploads/
 temp/
 scratch/
+# Local backup of the pre-redesign resume page (not needed in repo)
+frontend/.legacy/
+
+# TypeScript incremental build cache
+*.tsbuildinfo

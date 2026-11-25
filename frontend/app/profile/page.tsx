@@ -21,6 +21,7 @@ import {
   Star,
   Trash2
 } from "lucide-react";
+import { useAuthStore } from "@/hooks/useAuth";
 
 export default function ProfilePage() {
   const [loading, setLoading] = useState(true);
@@ -184,7 +185,7 @@ export default function ProfilePage() {
       if (res1.ok && res2.ok) {
         setSuccess(true);
         const localUser = JSON.parse(localStorage.getItem("user") || "{}");
-        localStorage.setItem("user", JSON.stringify({ ...localUser, full_name: profile.full_name }));
+        useAuthStore.getState().setUser({ ...localUser, full_name: profile.full_name });
         setTimeout(() => setSuccess(false), 3000);
       }
     } catch (err) {

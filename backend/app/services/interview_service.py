@@ -9,7 +9,10 @@ from enum import Enum
 from datetime import datetime, timedelta
 import uuid
 import random
+import logging
 from collections import Counter
+
+logger = logging.getLogger(__name__)
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -68,6 +71,38 @@ class MockInterviewService:
     def __init__(self):
         self.sessions: Dict[str, InterviewSession] = {}
         self.questions_bank = self._initialize_questions()
+
+    # ── Session persistence ─────────────────────────────────────────────
+    # Redis keeps sessions alive across process restarts and across workers.
+    # The in-memory dict remains as a fallback when Redis isn't configured.
+    SESSION_TTL = 3600  # 1 hour
+
+    def _save_session(self, session: InterviewSession) -> None:
+        self.sessions[session.session_id] = session
+        try:
+            from app.core.redis_client import redis_client
+            redis_client.set(
+                f"interview:session:{session.session_id}",
+                session.model_dump_json(),
+                ex=self.SESSION_TTL,
+            )
+        except Exception as e:
+            logger.debug(f"Redis session save skipped: {e}")
+
+    def _load_session(self, session_id: str) -> Optional[InterviewSession]:
+        session = self._load_session(session_id)
+        if session:
+            return session
+        try:
+            from app.core.redis_client import redis_client
+            raw = redis_client.get(f"interview:session:{session_id}")
+            if raw:
+                session = InterviewSession.model_validate_json(raw)
+                self._save_session(session)
+                return session
+        except Exception as e:
+            logger.debug(f"Redis session load skipped: {e}")
+        return None
     
     def _initialize_questions(self) -> Dict[str, List[InterviewQuestion]]:
         """Initialize comprehensive question bank"""
@@ -492,7 +527,7 @@ class MockInterviewService:
             ],
         }
     
-    async def start_interview_dynamic(self, user_id: int, role: InterviewRole, db_session: Session) -> Dict:
+    async def start_interview_dynamic(self, user_id: int, role: InterviewRole, db_session: Session, industry: Optional[str] = None) -> Dict:
         """Start a live interview session with dynamically generated questions tailored to the user's resume and profile."""
         from sqlalchemy.orm import Session
         from app.models.user import User
@@ -503,7 +538,7 @@ class MockInterviewService:
         
         # 1. Fetch user profile context
         user = db_session.query(User).filter(User.id == user_id).first()
-        profession = user.profession if user and user.profession else "General Professional"
+        profession = industry or (user.profession if user and user.profession else "General Professional")
         experience_years = user.years_of_experience if user and user.years_of_experience is not None else 0.0
         resume_text = user.resume_text if user and user.resume_text else ""
         
@@ -574,7 +609,7 @@ Instructions:
             status="active"
         )
         
-        self.sessions[session_id] = session
+        self._save_session(session)
         
         return {
             "session_id": session_id,
@@ -600,7 +635,7 @@ Instructions:
             status="active"
         )
         
-        self.sessions[session_id] = session
+        self._save_session(session)
         
         return {
             "session_id": session_id,
@@ -612,7 +647,7 @@ Instructions:
     
     def get_current_question(self, session_id: str) -> Optional[InterviewQuestion]:
         """Get current question for display"""
-        session = self.sessions.get(session_id)
+        session = self._load_session(session_id)
         if not session or session.current_question_index >= len(session.questions):
             return None
         return session.questions[session.current_question_index]
@@ -622,16 +657,13 @@ Instructions:
         Submit answer (from audio transcription or text)
         Generate real-time feedback for candidate
         """
-        session = self.sessions.get(session_id)
+        session = self._load_session(session_id)
         if not session:
-            # Debug: print available sessions
-            print(f"[INTERVIEW ERROR] Session not found!")
-            print(f"[INTERVIEW ERROR] Requested session_id: {session_id}")
-            print(f"[INTERVIEW ERROR] Available session IDs: {list(self.sessions.keys())}")
-            raise ValueError(f"Session not found (requested: {session_id}, available: {list(self.sessions.keys())})")
+            raise ValueError("Session not found or expired. Please start a new interview.")
         
         # Check if interview already completed
         if session.current_question_index >= len(session.questions):
+            self._save_session(session)
             return {
                 "feedback": session.feedback_list[-1] if session.feedback_list else {},
                 "score_so_far": session.overall_score,
@@ -659,6 +691,7 @@ Instructions:
         
         # Check if interview is now complete
         if session.current_question_index >= len(session.questions):
+            self._save_session(session)
             return {
                 "feedback": feedback,
                 "score_so_far": session.overall_score,
@@ -669,7 +702,7 @@ Instructions:
         
         # Get next question
         next_question = self.get_current_question(session_id)
-        
+        self._save_session(session)
         return {
             "feedback": feedback,
             "score_so_far": session.overall_score,
@@ -811,11 +844,12 @@ Instructions:
     
     def handle_rtc_offer(self, session_id: str, offer: Dict) -> Dict:
         """Handle WebRTC connection offer from candidate"""
-        session = self.sessions.get(session_id)
+        session = self._load_session(session_id)
         if not session:
             raise ValueError("Session not found")
         
         session.rtc_offer = offer
+        self._save_session(session)
         
         # Generate mock answer for testing (in production, this would be AI server)
         return {
@@ -826,11 +860,12 @@ Instructions:
     
     def toggle_screen_share(self, session_id: str, enabled: bool) -> Dict:
         """Toggle screen sharing"""
-        session = self.sessions.get(session_id)
+        session = self._load_session(session_id)
         if not session:
             raise ValueError("Session not found")
         
         session.screen_share_active = enabled
+        self._save_session(session)
         
         return {
             "screen_share_active": enabled,
@@ -839,11 +874,12 @@ Instructions:
     
     def end_interview(self, session_id: str) -> Dict:
         """End interview and generate comprehensive report"""
-        session = self.sessions.get(session_id)
+        session = self._load_session(session_id)
         if not session:
             raise ValueError("Session not found")
         
         session.status = "completed"
+        self._save_session(session)
         
         duration = (datetime.utcnow() - session.started_at).total_seconds() / 60
         

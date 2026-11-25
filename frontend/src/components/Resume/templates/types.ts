@@ -50,6 +50,7 @@ export interface ResumeData {
   education: ResumeEducation[];
   projects: ResumeProject[];
   certifications?: ResumeCertification[];
+  extracurricular?: any[];
   templateId?: string;
 }
 

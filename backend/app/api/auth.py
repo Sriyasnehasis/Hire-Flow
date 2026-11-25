@@ -23,81 +23,17 @@ from app.schemas import UserSignUp, UserLogin, TokenResponse, UserResponse
 
 
 def seed_initial_user_data(db: Session, user_id: int):
-    """Automatically populate 5 default jobs, 1 mock HR contact, and 1 template for a cold start fix."""
-    from app.models.job import JobListing
-    from app.models.hr_contact import HRContact, EmailTemplate
+    """
+    Seed only genuinely useful defaults for a new user.
 
-    # 1. Seed jobs (only if there are 0 jobs in the database)
-    if db.query(JobListing).count() == 0:
-        default_jobs = [
-            JobListing(
-                title="Frontend Developer",
-                company="Google",
-                location="Mountain View, CA",
-                description="Looking for a Frontend Developer with React, TypeScript, and TailwindCSS skills. You will work on designing scalable interfaces and collaborating with product teams.",
-                contact_email="careers@google.com",
-                is_scraped=True,
-                source="LinkedIn"
-            ),
-            JobListing(
-                title="Backend Software Engineer",
-                company="Netflix",
-                location="Los Gatos, CA",
-                description="Seeking a Backend Engineer proficient in Python, FastAPI, PostgreSQL, and Docker. Experience with microservices and AWS deployment is highly desired.",
-                contact_email="jobs@netflix.com",
-                is_scraped=True,
-                source="LinkedIn"
-            ),
-            JobListing(
-                title="DevOps & Infrastructure Engineer",
-                company="Stripe",
-                location="San Francisco, CA",
-                description="Join our DevOps team to manage Kubernetes clusters, build CI/CD pipelines using GitHub Actions, and automate infrastructure using Terraform.",
-                contact_email="recruiting@stripe.com",
-                is_scraped=True,
-                source="LinkedIn"
-            ),
-            JobListing(
-                title="Data Scientist / Analyst",
-                company="Airbnb",
-                location="San Francisco, CA",
-                description="We are looking for a Data Scientist to build predictive models, run A/B testing experiments, and perform data analysis using SQL and pandas.",
-                contact_email="hiring@airbnb.com",
-                is_scraped=True,
-                source="LinkedIn"
-            ),
-            JobListing(
-                title="Product Manager",
-                company="Uber",
-                location="San Francisco, CA",
-                description="Uber is seeking a Product Manager to lead feature prioritization, write strategy roadmaps, and define user-centric product requirements.",
-                contact_email="pm-hiring@uber.com",
-                is_scraped=True,
-                source="LinkedIn"
-            )
-        ]
-        db.add_all(default_jobs)
-        db.commit()
+    Fake jobs and mock HR contacts were deliberately removed: they made a fresh
+    account look populated with data that was never real. Job listings now come
+    from the live aggregators (Adzuna / RemoteOK / Arbeitnow / Remotive) and the
+    user adds their own HR contacts.
+    """
+    from app.models.hr_contact import EmailTemplate
 
-    # 2. Seed 1 mock HR contact for outreach tracking
-    if db.query(HRContact).filter(HRContact.user_id == user_id).count() == 0:
-        mock_hr = HRContact(
-            user_id=user_id,
-            first_name="Sarah",
-            last_name="Jenkins",
-            email="sarah.jenkins@google.com",
-            phone="+1 (555) 019-2834",
-            company_name="Google",
-            job_title="Lead Talent Acquisition Partner",
-            department="Recruiting",
-            status="new",
-            source="LinkedIn",
-            notes="Connected with Sarah on LinkedIn. She recruits for frontend and engineering roles."
-        )
-        db.add(mock_hr)
-        db.commit()
-
-    # 3. Seed 1 default email outreach template
+    # Seed 1 reusable outreach template (a real convenience, not fabricated data)
     if db.query(EmailTemplate).filter(EmailTemplate.user_id == user_id).count() == 0:
         default_template = EmailTemplate(
             user_id=user_id,
@@ -273,14 +209,20 @@ def get_me(
 
 # ==================== GITHUB & GOOGLE OAUTH ====================
 
-DEFAULT_GITHUB_CLIENT_ID = "Ov23liBmLHUa5LRHPnZG"
-DEFAULT_GITHUB_CLIENT_SECRET = "de78832425e2d4597c4f873e6bef3c505185852d"
+DEFAULT_GITHUB_CLIENT_ID = "Ov23liBmLHUa5LRHPnZG"  # public id, safe to keep
+# Client secret MUST come from environment / .env — never commit it in source.
 
 def get_github_client_id() -> str:
     return os.getenv("GITHUB_CLIENT_ID") or DEFAULT_GITHUB_CLIENT_ID
 
 def get_github_client_secret() -> str:
-    return os.getenv("GITHUB_CLIENT_SECRET") or DEFAULT_GITHUB_CLIENT_SECRET
+    secret = os.getenv("GITHUB_CLIENT_SECRET", "")
+    if not secret:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="GitHub OAuth is not configured (GITHUB_CLIENT_SECRET missing)",
+        )
+    return secret
 
 GITHUB_REDIRECT_URI = os.getenv("GITHUB_REDIRECT_URI", "http://localhost:3000/github-callback")
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "65839874408-l54eo2jo2rn6ejklja75u83jc7pohrku.apps.googleusercontent.com")
