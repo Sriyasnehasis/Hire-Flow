@@ -6,6 +6,7 @@ import { Loader2, CheckCircle2, AlertTriangle } from "lucide-react";
 import { IconBrandGithub } from "@tabler/icons-react";
 import { motion } from "framer-motion";
 import { useAuthStore } from "@/hooks/useAuth";
+import { githubCallbackUrl } from "@/lib/oauth";
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -48,7 +49,7 @@ function GitHubCallbackContent() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               code,
-              redirect_uri: `${window.location.origin}/github-callback`,
+              redirect_uri: githubCallbackUrl(),
             }),
           });
 

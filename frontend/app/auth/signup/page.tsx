@@ -16,6 +16,7 @@ import {
 import { SiteLogo } from "@/components/SiteLogo";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 import { useAuthStore } from "@/hooks/useAuth";
+import { githubCallbackUrl } from "@/lib/oauth";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -107,7 +108,7 @@ export default function SignupPage() {
       // Build GitHub OAuth URL client-side — no Render cold-start delay
       const githubClientId =
         process.env.NEXT_PUBLIC_GITHUB_CLIENT_ID || "Ov23liBmLHUa5LRHPnZG";
-      const callbackUrl = `${window.location.origin}/github-callback`;
+      const callbackUrl = githubCallbackUrl();
       const params = new URLSearchParams({
         client_id: githubClientId,
         redirect_uri: callbackUrl,
