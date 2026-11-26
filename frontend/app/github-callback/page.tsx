@@ -1,4 +1,5 @@
 "use client";
+import { API_ORIGIN } from "@/lib/api";
 
 import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -8,12 +9,12 @@ import { motion } from "framer-motion";
 import { useAuthStore } from "@/hooks/useAuth";
 import { githubCallbackUrl } from "@/lib/oauth";
 
-// ─── helpers ────────────────────────────────────────────────────────────────
+// Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ helpers Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
-const RAW_API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const RAW_API = API_ORIGIN;
 const API_BASE = RAW_API.endsWith("/api/v1") ? RAW_API : `${RAW_API}/api/v1`;
 
-// ─── main component ──────────────────────────────────────────────────────────
+// Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬ main component Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
 function GitHubCallbackContent() {
   const router = useRouter();
@@ -41,7 +42,7 @@ function GitHubCallbackContent() {
     const processCallback = async () => {
       try {
         if (isLogin) {
-          // ── DIRECT LOGIN / SIGNUP FLOW ─────────────────────────────
+          // Ã¢â€â‚¬Ã¢â€â‚¬ DIRECT LOGIN / SIGNUP FLOW Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
           setMessage("Authenticating with GitHub...");
 
           const response = await fetch(`${API_BASE}/auth/github/direct-login`, {
@@ -72,7 +73,7 @@ function GitHubCallbackContent() {
 
             setStatus("success");
             setMessage(
-              `Welcome, ${data.user?.full_name || data.user?.github_username || "User"}! Redirecting…`
+              `Welcome, ${data.user?.full_name || data.user?.github_username || "User"}! RedirectingÃ¢â‚¬Â¦`
             );
             setTimeout(() => {
               if (data.user && !data.user.profession) {
@@ -85,16 +86,16 @@ function GitHubCallbackContent() {
             const errMsg =
               data.detail ||
               (response.status === 500
-                ? "Server error — GitHub credentials may not be configured on the backend."
+                ? "Server error Ã¢â‚¬â€ GitHub credentials may not be configured on the backend."
                 : response.status === 400
-                ? "GitHub rejected the code (it may have expired — please try again)."
+                ? "GitHub rejected the code (it may have expired Ã¢â‚¬â€ please try again)."
                 : "GitHub authentication failed. Please try again.");
             setStatus("error");
             setMessage(errMsg);
           }
         } else {
-          // ── PROFILE REPOSITORY LINKING FLOW ───────────────────────
-          setMessage("Linking GitHub profile and syncing repository metadata…");
+          // Ã¢â€â‚¬Ã¢â€â‚¬ PROFILE REPOSITORY LINKING FLOW Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+          setMessage("Linking GitHub profile and syncing repository metadataÃ¢â‚¬Â¦");
 
           const response = await fetch(`${API_BASE}/github/auth/callback?code=${code}`, {
             method: "POST",
@@ -110,7 +111,7 @@ function GitHubCallbackContent() {
           if (response.ok && data.success) {
             setStatus("success");
             setMessage(
-              `Successfully linked GitHub account: @${data.github_username}! Redirecting to profile…`
+              `Successfully linked GitHub account: @${data.github_username}! Redirecting to profileÃ¢â‚¬Â¦`
             );
             setTimeout(() => router.replace("/profile"), 1500);
           } else {
@@ -122,7 +123,7 @@ function GitHubCallbackContent() {
         console.error("GitHub callback exchange failed", err);
         setStatus("error");
         setMessage(
-          "Could not reach the server. It may still be starting up — please wait 30 s and try signing in again."
+          "Could not reach the server. It may still be starting up Ã¢â‚¬â€ please wait 30 s and try signing in again."
         );
       }
     };
@@ -245,7 +246,7 @@ export default function GitHubCallbackPage() {
               </div>
             </div>
             <p className="text-sm font-semibold text-text-muted">
-              Initializing GitHub authentication…
+              Initializing GitHub authenticationÃ¢â‚¬Â¦
             </p>
           </div>
         </div>

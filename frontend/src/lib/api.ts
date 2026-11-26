@@ -1,9 +1,18 @@
 import axios from "axios";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+/**
+ * Local dev talks to the backend directly; production uses the relative
+ * /api/v1 path, which Vercel proxies to the backend (see vercel.json).
+ * This keeps the backend URL out of the browser bundle and removes the need
+ * for a public NEXT_PUBLIC_API_URL variable.
+ */
+export const API_ORIGIN =
+  typeof window !== "undefined" &&
+  /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)
+    ? "http://localhost:8000"
+    : "";
 
-/** Normalized API base, with or without a trailing /api/v1 in the env value. */
-export const API_BASE = API_URL.endsWith("/api/v1") ? API_URL : `${API_URL}/api/v1`;
+export const API_BASE = `${API_ORIGIN}/api/v1`;
 
 const api = axios.create({
   baseURL: API_BASE,

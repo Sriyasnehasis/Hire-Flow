@@ -1,4 +1,5 @@
 "use client";
+import { API_ORIGIN } from "@/lib/api";
 
 import React, { useState, useEffect } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
@@ -52,7 +53,7 @@ export default function TrackerPage() {
   const [interviewDate, setInterviewDate] = useState("");
   const [appNotes, setAppNotes] = useState("");
 
-  const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+  const rawApiUrl = API_ORIGIN;
   const apiBase = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawApiUrl}/api/v1`;
 
   const fetchApplications = async () => {
@@ -295,7 +296,7 @@ export default function TrackerPage() {
                   <h2 className="text-2xl font-black uppercase tracking-tight text-text mt-4 leading-none">
                     {selectedApp.job_title}
                   </h2>
-                  <p className="text-xs font-bold text-text-muted mt-2">{selectedApp.company} • {selectedApp.location}</p>
+                  <p className="text-xs font-bold text-text-muted mt-2">{selectedApp.company} Ã¢â‚¬Â¢ {selectedApp.location}</p>
                 </div>
 
                 {/* Form Fields */}

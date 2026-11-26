@@ -1,4 +1,5 @@
 "use client";
+import { API_ORIGIN } from "@/lib/api";
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -30,7 +31,7 @@ export default function OAuthCallbackPage() {
         setMessage("Fetching your profile...");
 
         const rawApiUrl =
-          process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+          API_ORIGIN;
         const apiBase = rawApiUrl.endsWith("/api/v1")
           ? rawApiUrl
           : `${rawApiUrl}/api/v1`;

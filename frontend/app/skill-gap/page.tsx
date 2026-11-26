@@ -1,4 +1,5 @@
 "use client";
+import { API_ORIGIN } from "@/lib/api";
 
 import { useState, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
@@ -35,7 +36,7 @@ export default function SkillGapPage() {
     const fetchJobs = async () => {
       try {
         const rawApiUrl =
-          process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+          API_ORIGIN;
         const apiBase = rawApiUrl.endsWith("/api/v1")
           ? rawApiUrl
           : `${rawApiUrl}/api/v1`;
@@ -62,13 +63,13 @@ export default function SkillGapPage() {
     fetchJobs();
   }, [mounted, token]);
 
-  /** Analyze any pasted JD — works for every industry, not just tech roles. */
+  /** Analyze any pasted JD Ã¢â‚¬â€ works for every industry, not just tech roles. */
   const analyzePastedJd = async () => {
     if (!jdText.trim() || !token) return;
     setAnalyzingJd(true);
     setJdError(null);
     try {
-      const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+      const rawApiUrl = API_ORIGIN;
       const apiBase = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawApiUrl}/api/v1`;
       const meRes = await fetch(`${apiBase}/users/me`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -129,7 +130,7 @@ export default function SkillGapPage() {
           </p>
         </div>
 
-        {/* Paste any job description — industry-agnostic analysis */}
+        {/* Paste any job description Ã¢â‚¬â€ industry-agnostic analysis */}
         <div className="glass-card bg-bg-surface border-border p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -137,7 +138,7 @@ export default function SkillGapPage() {
                 Analyze Any Job Description
               </h2>
               <p className="text-[11px] text-text-muted mt-1">
-                Works for any field — the skill set is derived from the description you paste.
+                Works for any field Ã¢â‚¬â€ the skill set is derived from the description you paste.
               </p>
             </div>
             <button
@@ -145,14 +146,14 @@ export default function SkillGapPage() {
               disabled={analyzingJd || !jdText.trim()}
               className="px-5 py-2.5 bg-accent text-bg-surface rounded-xl text-[10px] font-black uppercase tracking-widest disabled:opacity-50 hover:scale-105 transition-transform"
             >
-              {analyzingJd ? "Analyzing…" : "Analyze JD"}
+              {analyzingJd ? "AnalyzingÃ¢â‚¬Â¦" : "Analyze JD"}
             </button>
           </div>
           <textarea
             value={jdText}
             onChange={(e) => setJdText(e.target.value)}
             rows={4}
-            placeholder="Paste the full job description here…"
+            placeholder="Paste the full job description hereÃ¢â‚¬Â¦"
             className="w-full px-4 py-3 bg-bg-raised border border-border rounded-xl text-xs text-text focus:outline-none focus:border-accent resize-none leading-relaxed"
           />
           {jdError && <p className="text-[11px] text-red-400">{jdError}</p>}
@@ -161,7 +162,7 @@ export default function SkillGapPage() {
               onClick={() => setCustomAnalysis(null)}
               className="text-[10px] font-bold text-accent hover:underline"
             >
-              ← Back to recommended jobs
+              Ã¢â€ Â Back to recommended jobs
             </button>
           )}
         </div>
@@ -204,7 +205,7 @@ export default function SkillGapPage() {
                         {job.company}
                       </p>
                       <p className="text-[10px] text-text-muted/60 mt-2 font-bold tracking-wider">
-                        📍 {job.location}
+                        Ã°Å¸â€œÂ {job.location}
                       </p>
                       {typeof job.score === "number" && (
                         <p className="text-[10px] text-accent font-black mt-2 uppercase tracking-widest">
@@ -240,17 +241,17 @@ export default function SkillGapPage() {
         {/* Quick Tips */}
         <div className="bg-accent-soft border border-accent/10 rounded-2xl p-6">
           <h3 className="text-sm font-black uppercase tracking-widest text-accent mb-4">
-            💡 Quick Tips
+            Ã°Å¸â€™Â¡ Quick Tips
           </h3>
           <ul className="space-y-2 text-text-muted text-[13px] font-semibold">
             <li>
-              ✓ Focus on learning the &apos;Priority Skills&apos; to
+              Ã¢Å“â€œ Focus on learning the &apos;Priority Skills&apos; to
               improve your match
             </li>
-            <li>✓ Use the provided learning resources to bridge skill gaps</li>
-            <li>✓ Update your resume after learning new skills</li>
+            <li>Ã¢Å“â€œ Use the provided learning resources to bridge skill gaps</li>
+            <li>Ã¢Å“â€œ Update your resume after learning new skills</li>
             <li>
-              ✓ Target jobs where you have 70% skill match for best results
+              Ã¢Å“â€œ Target jobs where you have 70% skill match for best results
             </li>
           </ul>
         </div>

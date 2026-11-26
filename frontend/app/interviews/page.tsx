@@ -1,4 +1,5 @@
 "use client";
+import { API_ORIGIN } from "@/lib/api";
 
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -46,7 +47,7 @@ export default function InterviewsPage() {
   const [pastSessions, setPastSessions] = useState<any[]>([]);
   const [finalReport, setFinalReport] = useState<any | null>(null);
 
-  const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+  const rawApiUrl = API_ORIGIN;
   const apiBase = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawApiUrl}/api/v1`;
 
   const fetchPastSessions = async () => {
@@ -192,7 +193,7 @@ export default function InterviewsPage() {
     if (!sessionId || !transText) return;
     setLoading(true);
     try {
-      // 🎤 Call delivery analysis in parallel with content scoring
+      // Ã°Å¸Å½Â¤ Call delivery analysis in parallel with content scoring
       const [res, deliveryRes] = await Promise.all([
         fetch(`${apiBase}/interviews/sessions/${sessionId}/respond`, {
           method: "POST",
@@ -269,7 +270,7 @@ export default function InterviewsPage() {
     <DashboardLayout>
       <div className="max-w-5xl mx-auto space-y-12">
         
-        {/* 🔥 Kinetic Header */}
+        {/* Ã°Å¸â€Â¥ Kinetic Header */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-8 pb-12 border-b border-white/5">
           <div>
             <div className="text-accent font-black text-[10px] tracking-[0.5em] uppercase mb-5 flex items-center gap-3">
@@ -301,7 +302,7 @@ export default function InterviewsPage() {
 
         <AnimatePresence mode="wait">
           {finalReport ? (
-            /* 🔥 Diagnostic Report Panel */
+            /* Ã°Å¸â€Â¥ Diagnostic Report Panel */
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
@@ -327,7 +328,7 @@ export default function InterviewsPage() {
                 </div>
               </div>
 
-              {/* Named delivery metrics — replacing an ambiguous single percentage */}
+              {/* Named delivery metrics Ã¢â‚¬â€ replacing an ambiguous single percentage */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-10">
                 {[
                   ["Content Relevance", `${finalReport.overall_score ?? 0}/10`],
@@ -342,7 +343,7 @@ export default function InterviewsPage() {
                 ))}
                 {speechMetrics.deliveryTips?.[0] && (
                   <p className="col-span-full text-[10px] text-text-muted">
-                    💡 {speechMetrics.deliveryTips[0]}
+                    Ã°Å¸â€™Â¡ {speechMetrics.deliveryTips[0]}
                   </p>
                 )}
               </div>
@@ -353,7 +354,7 @@ export default function InterviewsPage() {
                   <ul className="space-y-2">
                     {finalReport.strengths?.map((str: string, idx: number) => (
                       <li key={idx} className="text-xs font-bold text-text-muted flex items-start gap-2">
-                        <span className="text-accent">✓</span> {str}
+                        <span className="text-accent">Ã¢Å“â€œ</span> {str}
                       </li>
                     ))}
                   </ul>
@@ -363,7 +364,7 @@ export default function InterviewsPage() {
                   <ul className="space-y-2">
                     {finalReport.improvements?.map((imp: string, idx: number) => (
                       <li key={idx} className="text-xs font-bold text-text-muted flex items-start gap-2">
-                        <span className="text-amber-500">⚠</span> {imp}
+                        <span className="text-amber-500">Ã¢Å¡Â </span> {imp}
                       </li>
                     ))}
                   </ul>
@@ -551,7 +552,7 @@ export default function InterviewsPage() {
               </div>
             </motion.div>
           ) : (
-            /* 🔥 Active High-Fidelity Interface */
+            /* Ã°Å¸â€Â¥ Active High-Fidelity Interface */
             <motion.div
               initial={{ opacity: 0, y: 40 }}
               animate={{ opacity: 1, y: 0 }}

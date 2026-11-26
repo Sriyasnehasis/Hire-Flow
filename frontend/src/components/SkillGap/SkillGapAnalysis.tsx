@@ -1,4 +1,5 @@
 "use client";
+import { API_ORIGIN } from "@/lib/api";
 
 import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "@/hooks/useAuth";
@@ -42,7 +43,7 @@ export default function SkillGapAnalysis({
     try {
       let url = "";
       const rawApiUrl =
-        process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+        API_ORIGIN;
       const apiBase = rawApiUrl.endsWith("/api/v1")
         ? rawApiUrl
         : `${rawApiUrl}/api/v1`;
@@ -195,7 +196,7 @@ export default function SkillGapAnalysis({
         {/* Matched Skills */}
         <div className="border border-green-500/30 rounded-lg p-4 bg-green-500/10">
           <h3 className="text-lg font-semibold text-green-300 mb-3">
-            ✓ Matched Skills ({matchedKeywords.length})
+            Ã¢Å“â€œ Matched Skills ({matchedKeywords.length})
           </h3>
           <div className="flex flex-wrap gap-2">
             {matchedKeywords.length > 0 ? (
@@ -218,7 +219,7 @@ export default function SkillGapAnalysis({
         {/* Missing Skills */}
         <div className="border border-red-500/30 rounded-lg p-4 bg-red-500/10">
           <h3 className="text-lg font-semibold text-red-300 mb-3">
-            ✗ Missing Skills ({missingKeywords.length})
+            Ã¢Å“â€” Missing Skills ({missingKeywords.length})
           </h3>
           <div className="flex flex-wrap gap-2">
             {missingKeywords.length > 0 ? (
@@ -300,7 +301,7 @@ export default function SkillGapAnalysis({
         Object.keys(learningPath.resources).length > 0 && (
           <div className="border border-blue-500/30 rounded-lg p-6 bg-blue-500/10">
             <h3 className="text-xl font-semibold text-blue-200 mb-2">
-              📚 Learning Resources
+              Ã°Å¸â€œÅ¡ Learning Resources
             </h3>
             <p className="text-sm text-slate-300 mb-4">
               {learningPath.recommendation}
@@ -317,7 +318,7 @@ export default function SkillGapAnalysis({
                       {resource.platform}
                     </p>
                     <p className="text-xs text-slate-500">
-                      ⏱️ {resource.hours} hours
+                      Ã¢ÂÂ±Ã¯Â¸Â {resource.hours} hours
                     </p>
                     <a
                       href={resource.url}
@@ -325,7 +326,7 @@ export default function SkillGapAnalysis({
                       rel="noopener noreferrer"
                       className="text-blue-600 text-sm hover:underline mt-2 inline-block"
                     >
-                      View Course →
+                      View Course Ã¢â€ â€™
                     </a>
                   </div>
                 ),
@@ -333,7 +334,7 @@ export default function SkillGapAnalysis({
             </div>
             {learningPath.total_hours && (
               <div className="mt-4 p-3 bg-blue-500/20 rounded text-sm text-blue-100">
-                💡 <strong>Total Learning Time:</strong> ~
+                Ã°Å¸â€™Â¡ <strong>Total Learning Time:</strong> ~
                 {learningPath.total_hours} hours ({learningPath.estimated_weeks}{" "}
                 weeks with consistent effort)
               </div>

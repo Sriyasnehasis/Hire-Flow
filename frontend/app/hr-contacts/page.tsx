@@ -1,4 +1,5 @@
 "use client";
+import { API_ORIGIN } from "@/lib/api";
 
 import React, { useState, useEffect } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
@@ -17,7 +18,7 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
-const RAW_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const RAW_API_URL = API_ORIGIN;
 const API_URL = RAW_API_URL.endsWith("/api/v1")
   ? RAW_API_URL
   : `${RAW_API_URL}/api/v1`;
@@ -267,7 +268,7 @@ export default function HRContactsPage() {
                     </h4>
                     <p className="text-[var(--text-muted)] text-xs flex items-center gap-2 flex-wrap mt-1">
                       <Building2 size={13} /> {contact.company_name}
-                      {contact.job_title && <> • {contact.job_title}</>}
+                      {contact.job_title && <> Ã¢â‚¬Â¢ {contact.job_title}</>}
                     </p>
                   </div>
 

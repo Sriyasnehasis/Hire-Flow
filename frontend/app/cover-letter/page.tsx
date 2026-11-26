@@ -1,4 +1,5 @@
 "use client";
+import { API_ORIGIN } from "@/lib/api";
 
 import React, { useState } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
@@ -31,9 +32,7 @@ export default function CoverLetterPage() {
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const apiBase = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").endsWith("/api/v1")
-    ? process.env.NEXT_PUBLIC_API_URL
-    : `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/api/v1`;
+  const apiBase = `${API_ORIGIN}/api/v1`;
 
   // Prefill cover letter fields from user's latest resume
   React.useEffect(() => {

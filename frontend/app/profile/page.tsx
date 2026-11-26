@@ -1,4 +1,5 @@
 "use client";
+import { API_ORIGIN } from "@/lib/api";
 
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -52,7 +53,7 @@ export default function ProfilePage() {
   const [githubConnected, setGithubConnected] = useState(false);
   const [syncingGithub, setSyncingGithub] = useState(false);
 
-  const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+  const rawApiUrl = API_ORIGIN;
   const apiBase = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawApiUrl}/api/v1`;
 
   useEffect(() => {

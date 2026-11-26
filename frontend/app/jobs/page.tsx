@@ -1,4 +1,5 @@
 "use client";
+import { API_ORIGIN } from "@/lib/api";
 
 import React, { useState, useEffect } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
@@ -15,7 +16,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 
-const RAW_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const RAW_API_URL = API_ORIGIN;
 const API_URL = RAW_API_URL.endsWith("/api/v1")
   ? RAW_API_URL
   : `${RAW_API_URL}/api/v1`;
@@ -93,7 +94,7 @@ export default function JobsPage() {
               location: j.location?.display_name || j.location || "Remote",
               salary:
                 j.salary_min && j.salary_max
-                  ? `₹${Math.round(j.salary_min / 100000)}L - ₹${Math.round(j.salary_max / 100000)}L`
+                  ? `Ã¢â€šÂ¹${Math.round(j.salary_min / 100000)}L - Ã¢â€šÂ¹${Math.round(j.salary_max / 100000)}L`
                   : j.salary || "",
               type: j.contract_type || j.type || "Full-time",
               posted: j.created
@@ -326,8 +327,8 @@ export default function JobsPage() {
                       </span>
                     </div>
                     <p className="text-slate-400 font-medium flex items-center gap-2 text-sm flex-wrap">
-                      {job.company} • <MapPin size={14} /> {job.location}
-                      {job.salary && <> • {job.salary}</>}
+                      {job.company} Ã¢â‚¬Â¢ <MapPin size={14} /> {job.location}
+                      {job.salary && <> Ã¢â‚¬Â¢ {job.salary}</>}
                     </p>
                     {job.description && (
                       <p className="text-slate-500 text-sm mt-2 line-clamp-2">

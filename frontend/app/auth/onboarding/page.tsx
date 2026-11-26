@@ -1,4 +1,5 @@
 "use client";
+import { API_ORIGIN } from "@/lib/api";
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
@@ -181,7 +182,7 @@ export default function OnboardingPage() {
     if (selectedExperience === "Mid") experienceYears = 3.0;
     if (selectedExperience === "Senior") experienceYears = 7.0;
 
-    const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+    const rawApiUrl = API_ORIGIN;
     const apiBase = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawApiUrl}/api/v1`;
 
     try {
@@ -237,7 +238,7 @@ export default function OnboardingPage() {
       {/* Mesh background matching overall system */}
       <div className="mesh-bg absolute inset-0 opacity-10 pointer-events-none" />
       
-      {/* 🧬 Logo header */}
+      {/* Ã°Å¸Â§Â¬ Logo header */}
       <div className="absolute top-8 flex flex-col items-center z-20">
         <SiteLogo className="w-14 h-14" />
         <span className="mt-2 text-[8px] font-black tracking-[0.6em] text-text-muted/40 uppercase">Core Setup</span>

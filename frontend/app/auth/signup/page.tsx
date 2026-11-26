@@ -1,4 +1,5 @@
 "use client";
+import { API_ORIGIN } from "@/lib/api";
 
 import { useState, useCallback } from "react";
 import Link from "next/link";
@@ -38,7 +39,7 @@ export default function SignupPage() {
 
     setLoading(true);
     
-    const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+    const rawApiUrl = API_ORIGIN;
     const apiBase = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawApiUrl}/api/v1`;
 
     try {
@@ -98,14 +99,14 @@ export default function SignupPage() {
     }
   };
 
-  const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+  const rawApiUrl = API_ORIGIN;
   const apiBase = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawApiUrl}/api/v1`;
 
   const handleOAuthLogin = useCallback(async (provider: "google" | "github") => {
     setOauthLoading(provider);
 
     if (provider === "github") {
-      // Build GitHub OAuth URL client-side — no Render cold-start delay
+      // Build GitHub OAuth URL client-side Ã¢â‚¬â€ no Render cold-start delay
       const githubClientId =
         process.env.NEXT_PUBLIC_GITHUB_CLIENT_ID || "Ov23liBmLHUa5LRHPnZG";
       const callbackUrl = githubCallbackUrl();
@@ -128,7 +129,7 @@ export default function SignupPage() {
   return (
     <div className="min-h-screen bg-bg flex items-center justify-center relative overflow-hidden px-4 font-sans text-text transition-colors duration-200">
       
-      {/* 🧭 Top Bar containing logo and theme switcher */}
+      {/* Ã°Å¸Â§Â­ Top Bar containing logo and theme switcher */}
       <div className="absolute top-6 left-6 right-6 flex items-center justify-between z-20 max-w-6xl mx-auto">
         <Link href="/" className="group flex items-center gap-3">
           <SiteLogo className="w-12 h-12" />
@@ -219,7 +220,7 @@ export default function SignupPage() {
           </button>
         </form>
 
-        {/* 🔗 Social Login Divider & Buttons */}
+        {/* Ã°Å¸â€â€” Social Login Divider & Buttons */}
         <div className="relative my-6 flex items-center justify-center">
           <div className="absolute inset-x-0 h-px bg-border" />
           <span className="relative text-[9px] uppercase font-bold text-text-muted bg-bg-surface px-3 z-10">Or continue with</span>
@@ -237,7 +238,7 @@ export default function SignupPage() {
                 <svg className="animate-spin" width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                   <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" strokeLinecap="round" />
                 </svg>
-                <span>Waking up server…</span>
+                <span>Waking up serverÃ¢â‚¬Â¦</span>
               </>
             ) : (
               <>
@@ -257,7 +258,7 @@ export default function SignupPage() {
                 <svg className="animate-spin" width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                   <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" strokeLinecap="round" />
                 </svg>
-                <span>Waking up server…</span>
+                <span>Waking up serverÃ¢â‚¬Â¦</span>
               </>
             ) : (
               <>
