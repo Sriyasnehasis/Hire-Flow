@@ -226,11 +226,14 @@ def get_github_client_secret() -> str:
 
 GITHUB_REDIRECT_URI = os.getenv("GITHUB_REDIRECT_URI", "http://localhost:3000/github-callback")
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "65839874408-l54eo2jo2rn6ejklja75u83jc7pohrku.apps.googleusercontent.com")
-GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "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")
+# Secrets must come from the environment — never hardcode them in source.
+GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")
+# Production callback lives on the frontend domain and is proxied to this
+# backend by Vercel (see vercel.json). Local .env overrides it with localhost.
 GOOGLE_REDIRECT_URI = os.getenv(
-    "GOOGLE_REDIRECT_URI", "http://localhost:8000/api/v1/auth/google/callback"
+    "GOOGLE_REDIRECT_URI", "https://careerzene.com/api/v1/auth/google/callback"
 )
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
+FRONTEND_URL = os.getenv("FRONTEND_URL", "https://careerzene.com")
 
 
 def _oauth_success_redirect(user: User) -> RedirectResponse:

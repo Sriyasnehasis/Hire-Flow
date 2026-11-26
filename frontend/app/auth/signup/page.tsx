@@ -16,7 +16,7 @@ import {
 import { SiteLogo } from "@/components/SiteLogo";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 import { useAuthStore } from "@/hooks/useAuth";
-import { githubCallbackUrl } from "@/lib/oauth";
+import { githubCallbackUrl, googleLoginUrl } from "@/lib/oauth";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -121,7 +121,7 @@ export default function SignupPage() {
     }
 
     // Google: redirect to backend OAuth endpoint
-    const googleUrl = `${apiBase}/auth/google/login`;
+    const googleUrl = googleLoginUrl(apiBase);
     window.location.href = googleUrl;
   }, [apiBase]);
 

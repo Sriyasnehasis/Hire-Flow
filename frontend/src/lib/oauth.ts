@@ -6,6 +6,17 @@
  * one domain but break on the other (careerzene.com vs careerzene.vercel.app).
  * Production uses a fixed canonical URL; localhost keeps the dev flow working.
  */
+/** Start Google OAuth on the frontend domain; Vercel proxies it to the backend. */
+export function googleLoginUrl(apiBase: string): string {
+  if (
+    typeof window !== "undefined" &&
+    /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)
+  ) {
+    return `${apiBase}/auth/google/login`;
+  }
+  return "/api/v1/auth/google/login";
+}
+
 export function githubCallbackUrl(): string {
   if (typeof window === "undefined") {
     return "https://careerzene.com/github-callback";
