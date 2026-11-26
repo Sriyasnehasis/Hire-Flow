@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/v1/:path*",
+      "destination": "https://hire-flow-1l2t.onrender.com/api/v1/:path*"
+    }
+  ]
+}

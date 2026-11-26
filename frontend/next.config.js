@@ -2,6 +2,16 @@
 const nextConfig = {
   reactStrictMode: true,
   swcMinify: false,
+  // Proxy API calls to the backend so the browser never needs a public
+  // NEXT_PUBLIC_API_URL and Google's OAuth callback stays on our own domain.
+  async rewrites() {
+    return [
+      {
+        source: "/api/v1/:path*",
+        destination: "https://hire-flow-1l2t.onrender.com/api/v1/:path*",
+      },
+    ];
+  },
   images: {
     remotePatterns: [
       {
