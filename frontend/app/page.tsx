@@ -606,14 +606,14 @@ export default function Home() {
           </div>
           <div className="flex gap-8 text-sm font-bold tracking-wider text-text-muted uppercase">
             <a
-              href="#"
+              href="/privacy"
               className="hover:text-accent transition-colors relative group"
             >
               Privacy
               <span className="absolute -bottom-1 left-0 w-0 h-px bg-accent transition-all duration-300 group-hover:w-full" />
             </a>
             <a
-              href="#"
+              href="/terms"
               className="hover:text-accent transition-colors relative group"
             >
               Terms
