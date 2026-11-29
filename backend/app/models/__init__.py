@@ -13,9 +13,11 @@ from .organization import (
     BrandedTemplate,
     Verification,
 )
+from .cover_letter import CoverLetter
 
 __all__ = [
     "User", "JobListing", "HRContact", "EmailTemplate", "EmailLog",
     "JobApplication", "ApplicationStatus", "Resume", "InterviewSessionReport",
     "Organization", "OrganizationMember", "Cohort", "BrandedTemplate", "Verification",
+    "CoverLetter",
 ]

@@ -695,51 +695,64 @@ async def generate_cover_letter(
     company_name: str,
     job_title: str,
     job_description: str = "",
-    tone: str = "professional"
+    tone: str = "professional",
+    resume_context: dict | None = None,
 ) -> str:
-    """Generate a personalized, high-converting cover letter using Gemini AI."""
-    
-    prompt = f"""You are an expert career coach and professional writer. Write a tailored cover letter for the following job application:
+    """Write a specific, evidence-based cover letter from the candidate's real resume."""
+    context = resume_context or {}
+    real_experience = context.get("experience") or []
+    real_projects = context.get("projects") or []
+    real_summary = context.get("summary") or ""
 
-Candidate details:
+    prompt = f"""You are an expert resume and cover-letter writer for top-tier technology companies. Write a tailored cover letter using ONLY the real facts below.
+
+CANDIDATE
 - Name: {full_name}
 - Profession: {profession}
-- Core Skills: {', '.join(skills)}
+- Skills: {', '.join(skills or [])}
+- Summary: {real_summary}
+- Experience: {json.dumps(real_experience[:4], ensure_ascii=False)}
+- Projects: {json.dumps(real_projects[:3], ensure_ascii=False)}
 
-Job details:
-- Position: {job_title}
+TARGET
 - Company: {company_name}
-- Job Description: {job_description}
+- Role: {job_title}
+- Job description: {(job_description or '')[:2500]}
+- Tone: {tone}
 
-Tone: {tone} (e.g. professional, enthusiastic, confident)
-
-Instructions:
-1. Address the cover letter to the hiring team at {company_name}.
-2. Make a strong opening paragraph explaining the candidate's interest in the {job_title} role at {company_name}.
-3. Connect the candidate's core skills ({', '.join(skills)}) and background to the key requirements in the job description.
-4. Keep it concise, engaging, and professional. Limit it to 3-4 paragraphs.
-5. Close with a clear call to action (requesting an interview/meeting) and a professional sign-off.
-
-Do NOT return JSON. Return ONLY the final formatted cover letter text in markdown format."""
+RULES
+- 3 short paragraphs, roughly 200-280 words total.
+- Paragraph 1: a specific hook about THIS role/company — what about the role or company genuinely interests the candidate. Never start with "I am writing to apply".
+- Paragraph 2: pick 2 REAL achievements from the experience/projects above that map to the job description. Include their real metrics where present. Never invent employers, numbers, dates or facts.
+- Paragraph 3: concise, confident close with a clear interview call to action.
+- Mirror a few exact keywords from the job description where truthful.
+- Avoid clichés and buzzwords ("hard working", "team player", "passionate", "go-getter", "world class").
+- Do NOT claim the candidate "has followed", "has been inspired by" or "admires" the company unless that is stated in the resume — it is an invented personal claim.
+- Address "Dear Hiring Team," and sign off with the candidate's name.
+- Return ONLY the letter text as plain text (no markdown, no subject line, no extra commentary)."""
 
     if GEMINI_AVAILABLE or GROQ_AVAILABLE or OPENROUTER_AVAILABLE:
         try:
-            logger.info("Calling Gemini for cover letter generation...")
             result = await _call_ai(prompt, expect_json=False)
             if result and len(result.strip()) > 50:
-                return result
+                return result.strip()
         except Exception as e:
-            logger.error(f"Failed to generate cover letter with Gemini: {e}")
+            logger.error(f"Failed to generate cover letter: {e}")
 
-    # Fallback template
-    skills_text = f"my expertise in {', '.join(skills)}" if skills else f"my background as a {profession}"
+    # Honest fallback — uses only provided facts, no invented achievements.
+    skills_text = ", ".join(skills or []) or "the skills listed in my resume"
+    highlight = ""
+    if real_experience:
+        first = real_experience[0]
+        if isinstance(first, dict):
+            highlight = f" In my role as {first.get('position', 'a professional')} at {first.get('company', 'my previous company')}, I worked on {first.get('description', 'relevant projects')}." 
     return f"""Dear Hiring Team,
 
-I am writing to express my strong interest in the {job_title} position at {company_name}. With my background as a {profession} and {skills_text}, I am confident in my ability to make a meaningful contribution to your team.
+I am interested in the {job_title} position at {company_name}. My background as a {profession} includes {skills_text}.{highlight}
 
-I have been following {company_name}'s recent achievements and am inspired by your commitment to innovation. I am eager to apply my technical and collaborative skills to help drive your upcoming projects forward and solve complex challenges.
+I would welcome the chance to discuss how this experience relates to the requirements for the role.
 
-Thank you for your time and consideration. I welcome the opportunity to discuss how my experiences align with the needs of {company_name} in an interview.
+Thank you for your time and consideration.
 
 Sincerely,
 {full_name}"""

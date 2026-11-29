@@ -230,6 +230,7 @@ async def delete_account(
 
     uid = {"uid": current_user_id}
     for table in [
+        "cover_letters",
         "email_logs",
         "email_templates",
         "hr_contacts",
