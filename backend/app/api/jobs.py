@@ -84,9 +84,14 @@ def _match_for_job(resume_text: str, job: JobListing) -> dict:
         if matched or missing:
             skill_component = (len(matched) / max(len(matched) + len(missing), 1)) * 100
 
-        # Broad keyword coverage: ~50% of a JD's meaningful words is a strong fit.
-        coverage = len(resume_tokens & jd_tokens) / max(len(jd_tokens), 1)
-        keyword_component = min(100.0, coverage * 190)
+        # Broad keyword coverage. Job descriptions are far longer than resumes,
+        # so blend both directions and apply a square-root curve: ~20% overlap
+        # of a posting's vocabulary is already a strong signal, not 20/100.
+        overlap = len(resume_tokens & jd_tokens)
+        jd_coverage = overlap / max(len(jd_tokens), 1)
+        resume_coverage = overlap / max(len(resume_tokens), 1)
+        blended = 0.6 * jd_coverage + 0.4 * resume_coverage
+        keyword_component = min(100.0, (max(blended, 0.0) ** 0.5) * 190)
 
         # Title alignment (engineer/developer/scientist treated as synonyms).
         title_tokens = _meaningful_tokens(job.title or "")
@@ -930,9 +935,11 @@ def list_saved_jobs(
         .all()
     )
     jobs = []
+    resume_text = _resume_text_for(current_user_id, db)
     for row in rows:
         if not row.job_listing:
             continue
+        match = _match_for_job(resume_text, row.job_listing)
         jobs.append(
             {
                 "id": row.job_listing.id,
@@ -946,7 +953,9 @@ def list_saved_jobs(
                 if row.job_listing.created_at
                 else None,
                 "source": row.job_listing.source,
-                "match_score": row.ai_match_score,
+                "match_score": match["score"],
+                "matched_skills": match["matched_skills"],
+                "missing_skills": match["missing_skills"],
                 "saved_at": row.applied_at.isoformat() if row.applied_at else None,
             }
         )
