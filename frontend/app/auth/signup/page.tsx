@@ -5,6 +5,7 @@ import { useState, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
+import toast from "react-hot-toast";
 import { 
   IconMail, 
   IconLock, 
@@ -33,7 +34,7 @@ export default function SignupPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (formData.password !== formData.confirm) {
-      alert("Passwords do not match");
+      toast.error("Passwords do not match");
       return;
     }
 
@@ -89,11 +90,15 @@ export default function SignupPage() {
         } else if (Array.isArray(errData.detail)) {
           errMsg = errData.detail.map((err: any) => err.msg).join("\n");
         }
-        alert(errMsg);
+        toast.error(
+          /psycopg2|sqlalchemy|database|connection to server|OperationalError/i.test(errMsg)
+            ? "We're temporarily unable to save your account. Please try again in a few minutes."
+            : errMsg,
+        );
       }
     } catch (err) {
       console.error(err);
-      alert("Network error. Verify if the backend server is running.");
+      toast.error("We couldn't reach the server. Please try again in a moment.");
     } finally {
       setLoading(false);
     }

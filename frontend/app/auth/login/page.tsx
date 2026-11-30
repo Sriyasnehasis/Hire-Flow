@@ -5,6 +5,7 @@ import { useState, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
+import toast from "react-hot-toast";
 import {
   IconMail,
   IconLock,
@@ -70,11 +71,15 @@ export default function LoginPage() {
         } else if (Array.isArray(errData.detail)) {
           errMsg = errData.detail.map((err: any) => err.msg).join("\n");
         }
-        alert(errMsg);
+        toast.error(
+          /psycopg2|sqlalchemy|database|connection to server|OperationalError/i.test(errMsg)
+            ? "We're temporarily unable to sign you in. Please try again in a few minutes."
+            : errMsg,
+        );
       }
     } catch (err) {
       console.error(err);
-      alert("Connectivity failure. Verify local backend status.");
+      toast.error("We couldn't reach the server. Please try again in a moment.");
     } finally {
       setLoading(false);
     }
