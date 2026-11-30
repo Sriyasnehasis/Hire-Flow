@@ -134,6 +134,16 @@ export default function ResumeStudio() {
   useEffect(() => { loadList(); }, [loadList]);
   useEffect(() => { if (selectedId) loadResume(selectedId); }, [selectedId, loadResume]);
 
+  // Deep-link support from the Job Board: /resume?jd=…
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const jdParam = params.get("jd");
+    if (jdParam) {
+      setJd(jdParam);
+      setEntryJd(jdParam);
+    }
+  }, []);
+
   useEffect(() => {
     const el = previewRef.current;
     if (!el) return;

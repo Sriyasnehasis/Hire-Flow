@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 from app.core.db import get_db
 from app.core.security import security_service
@@ -12,8 +13,142 @@ from pydantic import BaseModel
 from typing import Optional, List
 import datetime
 import json
+import re
 
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
+
+_optional_bearer = HTTPBearer(auto_error=False)
+
+_WORD_RE = re.compile(r"[a-z][a-z0-9+#.\-]{2,}")
+_STOPWORDS = {
+    "the", "and", "for", "with", "you", "your", "yours", "our", "ours", "are",
+    "was", "were", "will", "would", "can", "could", "should", "this", "that",
+    "these", "those", "from", "have", "has", "had", "not", "but", "all", "any",
+    "who", "what", "when", "where", "which", "while", "into", "onto", "over",
+    "under", "about", "across", "also", "more", "most", "other", "their",
+    "them", "they", "there", "here", "been", "being", "does", "did", "doing",
+    "job", "role", "work", "working", "team", "teams", "company", "position",
+    "candidate", "applicant", "apply", "application", "opportunity", "please",
+    "requirements", "responsibilities", "required", "preferred", "including",
+    "include", "includes", "ability", "able", "experience", "experienced",
+    "years", "year", "strong", "good", "great", "excellent", "plus", "etc",
+    "new", "using", "use", "used", "well", "within", "without", "each", "per",
+    "may", "must", "need", "needs", "you'll", "we're", "it's", "our", "us",
+}
+
+
+def _meaningful_tokens(text: str) -> set[str]:
+    tokens = {t.rstrip(".-") for t in _WORD_RE.findall((text or "").lower())}
+    return {t for t in tokens if t and t not in _STOPWORDS and len(t) > 2}
+
+
+def optional_user_id(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_optional_bearer),
+) -> Optional[int]:
+    """Return the user id when a valid bearer token is present, otherwise None.
+
+    Job search is public, but match scores and saved-job state are personalized
+    when the visitor is signed in.
+    """
+    if not credentials:
+        return None
+    try:
+        payload = security_service.verify_token(credentials.credentials)
+        sub = payload.get("sub")
+        return int(sub) if sub is not None else None
+    except Exception:
+        return None
+
+
+def _match_for_job(resume_text: str, job: JobListing) -> dict:
+    """Deterministic match score for a single listing.
+
+    A pure skill-keyword ratio reads 100% whenever a short posting mentions two
+    skills the candidate has. This blends three signals so the badge is useful:
+    known-skill overlap, overall JD keyword coverage, and title alignment.
+    """
+    jd = (job.description or "").strip()
+    if not resume_text or not jd:
+        return {"score": None, "matched_skills": [], "missing_skills": []}
+
+    try:
+        analysis = _rule_based_ats(resume_text, jd)
+        matched = analysis.get("matched_skills", [])[:12]
+        missing = analysis.get("missing_skills", [])[:12]
+
+        resume_tokens = _meaningful_tokens(resume_text)
+        jd_tokens = _meaningful_tokens(jd)
+
+        # Known-skill overlap, only when the JD actually names tracked skills.
+        skill_component = None
+        if matched or missing:
+            skill_component = (len(matched) / max(len(matched) + len(missing), 1)) * 100
+
+        # Broad keyword coverage: ~50% of a JD's meaningful words is a strong fit.
+        coverage = len(resume_tokens & jd_tokens) / max(len(jd_tokens), 1)
+        keyword_component = min(100.0, coverage * 190)
+
+        # Title alignment (engineer/developer/scientist treated as synonyms).
+        title_tokens = _meaningful_tokens(job.title or "")
+        title_component = None
+        if title_tokens:
+            synonyms = {"engineer", "developer", "programmer", "scientist", "architect"}
+            resume_has = resume_tokens | {s for s in synonyms if s in resume_tokens}
+            hits = sum(
+                1
+                for t in title_tokens
+                if t in resume_has or (t in synonyms and bool(resume_has & synonyms))
+            )
+            title_component = (hits / len(title_tokens)) * 100
+
+        if skill_component is not None and title_component is not None:
+            score = 0.5 * skill_component + 0.35 * keyword_component + 0.15 * title_component
+        elif skill_component is not None:
+            score = 0.62 * skill_component + 0.38 * keyword_component
+        elif title_component is not None:
+            score = 0.7 * keyword_component + 0.3 * title_component
+        else:
+            score = keyword_component
+
+        return {
+            "score": round(max(1.0, min(99.0, score)), 1),
+            "matched_skills": matched,
+            "missing_skills": missing,
+        }
+    except Exception:
+        return {"score": None, "matched_skills": [], "missing_skills": []}
+
+
+def _resume_text_for(user_id: Optional[int], db: Session) -> str:
+    if not user_id:
+        return ""
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        return ""
+    if user.resume_text:
+        return user.resume_text
+    try:
+        return ensure_user_resume_text(user, db)
+    except HTTPException:
+        return ""
+
+
+def _job_payload(job: JobListing, resume_text: str = "") -> dict:
+    match = _match_for_job(resume_text, job)
+    return {
+        "id": job.id,
+        "title": job.title,
+        "company": job.company or "Unknown",
+        "location": job.location or "Remote",
+        "description": job.description or "",
+        "redirect_url": job.job_url,
+        "url": job.job_url,
+        "created": job.created_at.isoformat() if job.created_at else None,
+        "source": job.source,
+        "match_score": match["score"],
+        "matched_skills": match["matched_skills"],
+        "missing_skills": match["missing_skills"],
+    }
 
 def ensure_user_resume_text(user: User, db: Session) -> str:
     """Ensures user.resume_text is populated, fallback to loading/compiling from current active Resume."""
@@ -41,10 +176,18 @@ def ensure_user_resume_text(user: User, db: Session) -> str:
 async def search_live_jobs(
     keyword: str = Query("Software Developer", description="Job search keyword"),
     location: str = Query("India", description="Location"),
+    source: Optional[str] = Query(None, description="Filter by job source"),
+    remote_only: bool = Query(False, description="Only remote roles"),
+    sort: str = Query("match", description="Sort by 'match' or 'recent'"),
+    limit: int = Query(50, ge=1, le=100),
+    current_user_id: Optional[int] = Depends(optional_user_id),
     db: Session = Depends(get_db)
 ):
     """
     Search jobs in our database (which were populated by sync-live).
+
+    When the caller is signed in, every result carries a deterministic
+    resume match score and matched/missing skills.
     """
     try:
         query = db.query(JobListing)
@@ -111,28 +254,30 @@ async def search_live_jobs(
         if location and location.lower() not in ["india", "remote"]:
             location_lower = location.lower()
             query = query.filter(JobListing.location.ilike(f"%{location_lower}%"))
-            
-        results = query.order_by(JobListing.created_at.desc()).limit(50).all()
-        
-        formatted_jobs = []
-        for job in results:
-            formatted_jobs.append({
-                "id": job.id,
-                "title": job.title,
-                "company": job.company,
-                "location": job.location,
-                "description": job.description,
-                "redirect_url": job.job_url,
-                "url": job.job_url,
-                "created": job.created_at.isoformat() if job.created_at else None,
-                "source": job.source
-            })
-            
+
+        if source:
+            query = query.filter(JobListing.source.ilike(f"%{source.strip()}%"))
+
+        if remote_only:
+            query = query.filter(JobListing.location.ilike("%remote%"))
+
+        results = query.order_by(JobListing.created_at.desc()).limit(limit).all()
+
+        resume_text = _resume_text_for(current_user_id, db)
+        formatted_jobs = [_job_payload(job, resume_text) for job in results]
+
+        if sort == "match" and resume_text:
+            formatted_jobs.sort(
+                key=lambda j: j["match_score"] if j["match_score"] is not None else -1,
+                reverse=True,
+            )
+
         return {
             "jobs": formatted_jobs,
             "total": len(formatted_jobs),
             "query": keyword,
             "location": location,
+            "personalized": bool(resume_text),
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Job search failed: {str(e)}")
@@ -766,3 +911,137 @@ async def get_skill_analysis(
         "jobs_analyzed": min(20, len(all_jobs)),
         "recommendation": "Focus on learning the most needed skills to improve your job match across all opportunities"
     }
+
+# ========== SAVED JOBS (bookmarks) ==========
+
+@router.get("/saved")
+def list_saved_jobs(
+    current_user_id: int = Depends(security_service.get_user_from_token),
+    db: Session = Depends(get_db),
+):
+    """Jobs the user bookmarked. Does not require a resume."""
+    rows = (
+        db.query(JobApplication)
+        .filter(
+            JobApplication.user_id == current_user_id,
+            JobApplication.status == ApplicationStatus.PENDING.value,
+        )
+        .order_by(JobApplication.applied_at.desc())
+        .all()
+    )
+    jobs = []
+    for row in rows:
+        if not row.job_listing:
+            continue
+        jobs.append(
+            {
+                "id": row.job_listing.id,
+                "title": row.job_listing.title,
+                "company": row.job_listing.company or "Unknown",
+                "location": row.job_listing.location or "Remote",
+                "description": row.job_listing.description or "",
+                "redirect_url": row.job_listing.job_url,
+                "url": row.job_listing.job_url,
+                "created": row.job_listing.created_at.isoformat()
+                if row.job_listing.created_at
+                else None,
+                "source": row.job_listing.source,
+                "match_score": row.ai_match_score,
+                "saved_at": row.applied_at.isoformat() if row.applied_at else None,
+            }
+        )
+    return {"jobs": jobs, "total": len(jobs)}
+
+
+@router.post("/{job_id}/save")
+def save_job_for_user(
+    job_id: int,
+    current_user_id: int = Depends(security_service.get_user_from_token),
+    db: Session = Depends(get_db),
+):
+    """Bookmark a job. Deliberately independent of the resume/apply flow."""
+    job = db.query(JobListing).filter(JobListing.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job listing not found")
+
+    existing = (
+        db.query(JobApplication)
+        .filter(
+            JobApplication.user_id == current_user_id,
+            JobApplication.job_listing_id == job_id,
+        )
+        .first()
+    )
+    if existing:
+        if existing.status != ApplicationStatus.PENDING.value:
+            raise HTTPException(
+                status_code=400,
+                detail="You already have an application for this job",
+            )
+        return {"status": "saved", "job_id": job_id}
+
+    db.add(
+        JobApplication(
+            user_id=current_user_id,
+            job_listing_id=job_id,
+            status=ApplicationStatus.PENDING.value,
+            applied_at=datetime.datetime.utcnow(),
+        )
+    )
+    db.commit()
+    return {"status": "saved", "job_id": job_id}
+
+
+@router.delete("/{job_id}/save")
+def unsave_job_for_user(
+    job_id: int,
+    current_user_id: int = Depends(security_service.get_user_from_token),
+    db: Session = Depends(get_db),
+):
+    row = (
+        db.query(JobApplication)
+        .filter(
+            JobApplication.user_id == current_user_id,
+            JobApplication.job_listing_id == job_id,
+            JobApplication.status == ApplicationStatus.PENDING.value,
+        )
+        .first()
+    )
+    if not row:
+        return {"status": "not_saved", "job_id": job_id}
+    db.delete(row)
+    db.commit()
+    return {"status": "removed", "job_id": job_id}
+
+
+@router.get("/{job_id}")
+def get_job_detail(
+    job_id: int,
+    current_user_id: Optional[int] = Depends(optional_user_id),
+    db: Session = Depends(get_db),
+):
+    """Full job detail with a personalized match breakdown when signed in."""
+    job = db.query(JobListing).filter(JobListing.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job listing not found")
+
+    resume_text = _resume_text_for(current_user_id, db)
+    payload = _job_payload(job, resume_text)
+
+    saved = False
+    applied = False
+    if current_user_id:
+        rows = (
+            db.query(JobApplication)
+            .filter(
+                JobApplication.user_id == current_user_id,
+                JobApplication.job_listing_id == job_id,
+            )
+            .all()
+        )
+        saved = any(r.status == ApplicationStatus.PENDING.value for r in rows)
+        applied = any(r.status != ApplicationStatus.PENDING.value for r in rows)
+
+    payload["saved"] = saved
+    payload["applied"] = applied
+    return payload

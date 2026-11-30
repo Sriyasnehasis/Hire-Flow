@@ -83,6 +83,22 @@ export default function CoverLetterStudio() {
     }
   }, []);
 
+  // Deep-link support from the Job Board: /cover-letter?company=…&role=…&jd=…
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const company = params.get("company") || "";
+    const role = params.get("role") || "";
+    const jd = params.get("jd") || "";
+    if (company || role || jd) {
+      setForm((p) => ({
+        ...p,
+        company_name: p.company_name || company,
+        job_title: p.job_title || role,
+        job_description: p.job_description || jd,
+      }));
+    }
+  }, []);
+
   const selectResume = async (id: number | null) => {
     setResumeId(id);
     if (!id) return;
