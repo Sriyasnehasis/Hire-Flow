@@ -50,6 +50,9 @@ export default function ModernTemplate({ data, scale }: Props) {
           >
             {data.title || "Your Name"}
           </h1>
+          {data.targetRole && (
+            <p style={{ fontSize: 11, color: sidebarMuted, marginTop: 2 }}>{data.targetRole}</p>
+          )}
           {data.summary && (
             <p
               className="mt-3"
@@ -74,6 +77,8 @@ export default function ModernTemplate({ data, scale }: Props) {
               {data.contact.phone && <span>☎ {data.contact.phone}</span>}
               {data.contact.location && <span>📍 {data.contact.location}</span>}
               {data.contact.linkedin && <span>🔗 {data.contact.linkedin}</span>}
+              {data.contact.github && <span>🔗 {data.contact.github}</span>}
+              {data.contact.website && <span>🌐 {data.contact.website}</span>}
             </div>
           </div>
         )}

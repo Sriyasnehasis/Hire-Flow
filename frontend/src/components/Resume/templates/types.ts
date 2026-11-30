@@ -37,12 +37,14 @@ export interface ResumeContact {
   email?: string;
   phone?: string;
   linkedin?: string;
+  github?: string;
   location?: string;
   website?: string;
 }
 
 export interface ResumeData {
   title: string;
+  targetRole?: string;
   summary?: string;
   contact?: ResumeContact;
   skills: string[];

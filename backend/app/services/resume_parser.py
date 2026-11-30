@@ -162,6 +162,14 @@ class ResumeParsing:
 
         return {
             "name": str(parsed.get("name") or ""),
+            "contact": {
+                key: str(
+                    (parsed.get("contact") or {}).get(key)
+                    or parsed.get(key)
+                    or ""
+                )
+                for key in ("email", "phone", "location", "linkedin", "github", "website")
+            },
             "summary": str(parsed.get("summary") or ""),
             "skills": [str(s).strip() for s in (parsed.get("skills") or []) if str(s).strip()],
             "experience": as_dict_list(
@@ -207,6 +215,7 @@ RESUME TEXT:
 Return ONLY valid JSON with exactly this structure:
 {{
   "name": "<person's full name as written in the resume>",
+  "contact": {{"email": "email or empty", "phone": "phone or empty", "location": "city, country or empty", "linkedin": "LinkedIn URL or empty", "github": "GitHub URL or empty", "website": "portfolio URL or empty"}},
   "summary": "<professional summary, or empty string>",
   "skills": ["skill1", "skill2"],
   "experience": [

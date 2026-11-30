@@ -46,9 +46,9 @@ export default function ExecutiveTemplate({ data, scale }: Props) {
           >
             {data.title || "Your Name"}
           </h1>
-          {data.experience?.[0]?.position && (
+          {(data.targetRole || data.experience?.[0]?.position) && (
             <p style={{ fontSize: 12, color: accent, fontWeight: 600 }}>
-              {data.experience[0].position}
+              {data.targetRole || data.experience?.[0]?.position}
             </p>
           )}
         </div>
@@ -61,6 +61,8 @@ export default function ExecutiveTemplate({ data, scale }: Props) {
             {data.contact.phone && <span>{data.contact.phone}</span>}
             {data.contact.location && <span>{data.contact.location}</span>}
             {data.contact.linkedin && <span>{data.contact.linkedin}</span>}
+            {data.contact.github && <span>{data.contact.github}</span>}
+            {data.contact.website && <span>{data.contact.website}</span>}
           </div>
         )}
       </div>

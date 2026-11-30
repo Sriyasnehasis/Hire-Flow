@@ -116,6 +116,15 @@ class CertificationEntry(BaseModel):
     credential_url: Optional[str] = None
 
 
+class ContactInfo(BaseModel):
+    email: Optional[str] = ""
+    phone: Optional[str] = ""
+    location: Optional[str] = ""
+    linkedin: Optional[str] = ""
+    github: Optional[str] = ""
+    website: Optional[str] = ""
+
+
 class ResumeGenerateRequest(BaseModel):
     target_job: str
     template_style: str = "professional"
@@ -131,6 +140,9 @@ class CoverLetterGenerateRequest(BaseModel):
 class ResumeBuildRequest(BaseModel):
     template: str  # "modern", "professional", "creative", "minimal"
     title: str
+    candidate_name: Optional[str] = None
+    target_role: Optional[str] = None
+    contact: Optional[ContactInfo] = None
     summary: Optional[str] = None
     skills: List[str] = []
     education: List[EducationEntry] = []
@@ -143,6 +155,7 @@ class ResumeUpdateRequest(BaseModel):
     title: Optional[str] = None
     candidate_name: Optional[str] = None
     target_role: Optional[str] = None
+    contact: Optional[ContactInfo] = None
     summary: Optional[str] = None
     template: Optional[str] = None
     skills: Optional[List[str]] = None
@@ -207,6 +220,13 @@ async def upload_resume(
             ),
             target_role="",
             summary=parsed_data.get("summary", ""),
+            parsed_contact=json.dumps(
+                parsed_data.get("contact")
+                or {
+                    k: parsed_data.get(k, "")
+                    for k in ("email", "phone", "location", "linkedin", "github", "website")
+                }
+            ),
             parsed_education=json.dumps(parsed_data.get("education", [])),
             parsed_experience=json.dumps(parsed_data.get("experience", [])),
             parsed_skills=json.dumps(parsed_data.get("skills", [])),
@@ -326,11 +346,16 @@ async def get_resume(
         raise HTTPException(status_code=404, detail="Resume not found")
 
     name = ensure_candidate_name(resume, db)
+    try:
+        contact = json.loads(resume.parsed_contact or "{}")
+    except (ValueError, TypeError):
+        contact = {}
     return {
         "id": resume.id,
         "title": resume.title or resume.original_filename,
         "candidate_name": name,
         "target_role": resume.target_role or "",
+        "contact": contact,
         "filename": resume.original_filename,
         "uploaded_at": resume.uploaded_at,
         "is_current": resume.is_current,
@@ -411,7 +436,10 @@ async def create_resume(
             created_from="built",
             template_id=request.template,
             title=request.title,
+            candidate_name=request.candidate_name or None,
+            target_role=request.target_role or None,
             summary=request.summary,
+            parsed_contact=json.dumps(request.contact.dict() if request.contact else {}),
             parsed_skills=json.dumps(request.skills),
             parsed_education=json.dumps([e.dict() for e in request.education]),
             parsed_experience=json.dumps([e.dict() for e in request.experience]),
@@ -473,6 +501,8 @@ async def update_resume(
             resume.candidate_name = request.candidate_name
         if request.target_role is not None:
             resume.target_role = request.target_role
+        if request.contact is not None:
+            resume.parsed_contact = json.dumps(request.contact.dict())
         if request.summary:
             resume.summary = request.summary
         if request.template:
@@ -539,6 +569,9 @@ async def get_resume_preview(
         "title": resume.title,
         "template": resume.template_id,
         "created_from": resume.created_from,
+        "candidate_name": resume.candidate_name or "",
+        "target_role": resume.target_role or "",
+        "contact": json.loads(resume.parsed_contact or "{}"),
         "summary": resume.summary,
         "skills": json.loads(resume.parsed_skills or '[]'),
         "education": json.loads(resume.parsed_education or '[]'),
@@ -860,6 +893,22 @@ def generate_docx_resume(resume: Resume) -> bytes:
         role_run.italic = True
         role_run.font.size = Pt(11)
         role_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+    # Contact line (email · phone · location · links)
+    try:
+        contact = json.loads(getattr(resume, "parsed_contact", None) or "{}")
+    except (ValueError, TypeError):
+        contact = {}
+    contact_bits = [
+        str(contact.get(k)).strip()
+        for k in ("email", "phone", "location", "linkedin", "github", "website")
+        if contact.get(k)
+    ]
+    if contact_bits:
+        contact_para = doc.add_paragraph()
+        contact_run = contact_para.add_run("  ·  ".join(contact_bits))
+        contact_run.font.size = Pt(9.5)
+        contact_para.alignment = WD_ALIGN_PARAGRAPH.LEFT if left_aligned else WD_ALIGN_PARAGRAPH.CENTER
 
     # Summary
     if resume.summary:
@@ -1271,6 +1320,13 @@ async def parse_resume_text(
         target_role=payload.target_role or "",
         template_id=payload.template or "professional",
         summary=parsed.get("summary", ""),
+        parsed_contact=json.dumps(
+            parsed.get("contact")
+            or {
+                k: parsed.get(k, "")
+                for k in ("email", "phone", "location", "linkedin", "github", "website")
+            }
+        ),
         parsed_skills=json.dumps(parsed.get("skills", [])),
         parsed_experience=json.dumps(parsed.get("experience", [])),
         parsed_education=json.dumps(parsed.get("education", [])),
@@ -1343,6 +1399,14 @@ async def import_github_profile(
         Resume.user_id == current_user_id, Resume.is_current == True
     ).update({"is_current": False})
 
+    socials = profile.get("socials") or []
+    linkedin_url = ""
+    for s in socials:
+        blob = f"{s.get('label', '')} {s.get('url', '')}".lower()
+        if "linkedin" in blob:
+            linkedin_url = s.get("url", "")
+            break
+
     resume = Resume(
         user_id=current_user_id,
         original_filename=f"{profile.get('name', 'GitHub')}_Resume",
@@ -1352,6 +1416,16 @@ async def import_github_profile(
         target_role=payload.target_job or "",
         summary=shaped.get("professional_summary", ""),
         template_id=payload.template or "professional",
+        parsed_contact=json.dumps(
+            {
+                "email": profile.get("email", ""),
+                "phone": "",
+                "location": profile.get("location", ""),
+                "linkedin": linkedin_url,
+                "github": profile.get("profile_url", ""),
+                "website": profile.get("blog", ""),
+            }
+        ),
         parsed_skills=json.dumps(shaped.get("skills", [])),
         parsed_experience=json.dumps(shaped.get("experience", [])),
         parsed_education=json.dumps(shaped.get("education", [])),

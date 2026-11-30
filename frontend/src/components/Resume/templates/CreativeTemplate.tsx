@@ -44,6 +44,9 @@ export default function CreativeTemplate({ data, scale }: Props) {
         >
           {data.title || "Your Name"}
         </h1>
+        {data.targetRole && (
+          <p style={{ fontSize: 12, color: "rgba(255,255,255,0.85)", marginBottom: 2 }}>{data.targetRole}</p>
+        )}
         {data.contact && (
           <div
             className="flex flex-wrap gap-x-5 gap-y-1"
@@ -53,6 +56,8 @@ export default function CreativeTemplate({ data, scale }: Props) {
             {data.contact.phone && <span>{data.contact.phone}</span>}
             {data.contact.location && <span>{data.contact.location}</span>}
             {data.contact.linkedin && <span>{data.contact.linkedin}</span>}
+            {data.contact.github && <span>{data.contact.github}</span>}
+            {data.contact.website && <span>{data.contact.website}</span>}
           </div>
         )}
         {data.summary && (

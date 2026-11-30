@@ -28,6 +28,7 @@ class Resume(Base):
     parsed_certifications = Column(String, nullable=True)  # JSON string
     parsed_extracurricular = Column(String, nullable=True)  # JSON string
     parsed_projects = Column(String, nullable=True)  # JSON string for portfolio projects
+    parsed_contact = Column(String, nullable=True)   # JSON: email, phone, location, linkedin, github, website
     
     # Metadata
     ats_score = Column(Float, nullable=True)  # ATS compatibility score

@@ -22,12 +22,14 @@ import {
   Bot,
   FileText,
   AlertCircle,
+  Loader2,
 } from "lucide-react";
 import { toast } from "react-hot-toast";
 
-type Section = "summary" | "experience" | "education" | "skills" | "projects" | "certifications" | "extracurricular";
+type Section = "basics" | "summary" | "experience" | "education" | "skills" | "projects" | "certifications" | "extracurricular";
 
 const SECTIONS: { id: Section; label: string }[] = [
+  { id: "basics", label: "Basics" },
   { id: "summary", label: "Summary" },
   { id: "experience", label: "Experience" },
   { id: "education", label: "Education" },
@@ -37,8 +39,19 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: "extracurricular", label: "Extra-curricular" },
 ];
 
+const emptyContact = () => ({
+  email: "",
+  phone: "",
+  location: "",
+  linkedin: "",
+  github: "",
+  website: "",
+});
+
 const emptyDraft = () => ({
   title: "",
+  target_role: "",
+  contact: emptyContact(),
   summary: "",
   template: "professional",
   skills: [] as string[],
@@ -65,7 +78,7 @@ export default function ResumeStudio() {
   const [showCreate, setShowCreate] = useState(false);
   const [aiRole, setAiRole] = useState("");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
-  const [entry, setEntry] = useState<"choose" | "studio" | "freshLinkedin" | "freshGithub">("choose");
+  const [entry, setEntry] = useState<"choose" | "studio" | "fresh" | "freshLinkedin" | "freshGithub">("choose");
 
   // Entry-path state
   const [pasteText, setPasteText] = useState("");
@@ -75,7 +88,20 @@ export default function ResumeStudio() {
   const [githubUrl, setGithubUrl] = useState("");
   const [combineWithId, setCombineWithId] = useState<number | null>(null);
   const [manual, setManual] = useState({
-    name: "", role: "", summary: "", skills: "", experience: "", education: "",
+    name: "",
+    role: "",
+    email: "",
+    phone: "",
+    location: "",
+    linkedin: "",
+    github: "",
+    website: "",
+    summary: "",
+    skills: "",
+    experience: [] as any[],
+    education: [] as any[],
+    projects: [] as any[],
+    certifications: [] as any[],
   });
   const [busy, setBusy] = useState(false);
 
@@ -112,6 +138,8 @@ export default function ResumeStudio() {
         const d = await detailRes.json();
         setDraft({
           title: d.title || "Professional Resume",
+          target_role: d.target_role || "",
+          contact: { ...emptyContact(), ...(d.contact || {}) },
           summary: d.summary || "",
           template: d.template || "professional",
           skills: d.parsed_data?.skills || [],
@@ -166,6 +194,8 @@ export default function ResumeStudio() {
         body: JSON.stringify({
           title: draft.title,
           candidate_name: candidateName,
+          target_role: draft.target_role,
+          contact: draft.contact,
           summary: draft.summary,
           template: draft.template,
           skills: draft.skills,
@@ -361,37 +391,83 @@ export default function ResumeStudio() {
     } catch (e: any) { toast.error(e.message); } finally { setBusy(false); }
   };
 
-  /** Fresher path: build from manually entered details (no upload needed). */
+  /** Fresher path: build a fully structured resume from the intake form. */
   const createManual = async () => {
-    if (!manual.name.trim() && !manual.role.trim()) { toast.error("Add at least your name or target role"); return; }
+    if (!manual.name.trim()) { toast.error("Add your full name first"); return; }
     setBusy(true);
     try {
-      const lines = [
-        manual.name && `NAME: ${manual.name}`,
-        manual.role && `TARGET ROLE: ${manual.role}`,
-        manual.summary && `SUMMARY\n${manual.summary}`,
-        manual.skills && `SKILLS\n${manual.skills}`,
-        manual.experience && `EXPERIENCE\n${manual.experience}`,
-        manual.education && `EDUCATION\n${manual.education}`,
-      ].filter(Boolean).join("\n\n");
-      const res = await apiFetch("/resumes/parse-text", {
+      const experience = (manual.experience || [])
+        .filter((e) => (e.position || "").trim() || (e.company || "").trim())
+        .map((e) => ({
+          position: e.position || "",
+          company: e.company || "",
+          start_date: e.start_date || "",
+          end_date: e.is_current ? "Present" : e.end_date || "",
+          is_current: Boolean(e.is_current),
+          description: e.description || "",
+        }));
+      const education = (manual.education || [])
+        .filter((e) => (e.degree || "").trim() || (e.school || "").trim())
+        .map((e) => ({
+          degree: e.degree || "",
+          school: e.school || "",
+          field_of_study: e.field_of_study || "",
+          start_date: e.start_date || "",
+          end_date: e.end_date || "",
+          grade: e.grade || "",
+          description: e.description || "",
+        }));
+      const projects = (manual.projects || [])
+        .filter((p) => (p.title || "").trim())
+        .map((p) => ({
+          title: p.title || "",
+          description: p.description || "",
+          technologies: (p.technologies || "")
+            .split(",")
+            .map((t: string) => t.trim())
+            .filter(Boolean),
+          link: p.link || "",
+        }));
+      const certifications = (manual.certifications || [])
+        .filter((c) => (c.name || "").trim())
+        .map((c) => ({
+          name: c.name || "",
+          issuer: c.issuer || "",
+          issue_date: c.issue_date || "",
+          credential_url: c.credential_url || "",
+        }));
+
+      const res = await apiFetch("/resumes/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          text: lines,
-          title: `${manual.name || "My"} Resume`,
-          candidate_name: manual.name || undefined,
-          target_role: manual.role || undefined,
-          template: draft.template,
-          job_description: entryJd || undefined,
+          template: draft.template || "professional",
+          title: `${manual.name.trim()}'s Resume`,
+          candidate_name: manual.name.trim(),
+          target_role: manual.role.trim(),
+          contact: {
+            email: manual.email.trim(),
+            phone: manual.phone.trim(),
+            location: manual.location.trim(),
+            linkedin: manual.linkedin.trim(),
+            github: manual.github.trim(),
+            website: manual.website.trim(),
+          },
+          summary: manual.summary.trim(),
+          skills: manual.skills.split(",").map((s) => s.trim()).filter(Boolean),
+          experience,
+          education,
+          projects,
+          certifications,
         }),
       });
-      if (!res.ok) throw new Error("Could not create resume");
-      const data = await res.json();
-      toast.success("Your resume is ready to edit");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Could not create resume");
+      toast.success("Your resume is ready — review and polish each section");
+      if (entryJd.trim()) setJd(entryJd);
       setEntry("studio");
       await loadList(data.resume_id);
-    } catch (e: any) { toast.error(e.message); } finally { setBusy(false); }
+    } catch (e: any) { toast.error(e.message || "Could not create resume"); } finally { setBusy(false); }
   };
 
   /** Import a LinkedIn profile from pasted text. */
@@ -610,24 +686,301 @@ export default function ResumeStudio() {
               </div>
             </div>
 
-            <div className="mt-6 space-y-3 flex-1">
-              <div className="grid grid-cols-2 gap-3">
-                <input value={manual.name} onChange={(e) => setManual({ ...manual, name: e.target.value })} placeholder="Full name" className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm" />
-                <input value={manual.role} onChange={(e) => setManual({ ...manual, role: e.target.value })} placeholder="Target role" className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm" />
+            <div className="mt-5 flex-1 min-h-0">
+              <div className="max-h-[62vh] min-h-[380px] overflow-y-auto pr-1 space-y-5">
+                <section>
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <h3 className="text-sm font-bold text-slate-900">Contact details</h3>
+                    <span className="text-xs text-slate-400">Only your name is required</span>
+                  </div>
+                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <Field label="Full name *" value={manual.name} onChange={(v) => setManual({ ...manual, name: v })} placeholder="Your full name" />
+                    <Field label="Target role" value={manual.role} onChange={(v) => setManual({ ...manual, role: v })} placeholder="e.g. Software Engineer" />
+                    <Field label="Email" value={manual.email} onChange={(v) => setManual({ ...manual, email: v })} placeholder="you@email.com" />
+                    <Field label="Phone" value={manual.phone} onChange={(v) => setManual({ ...manual, phone: v })} placeholder="+91 98765 43210" />
+                    <Field label="Location" value={manual.location} onChange={(v) => setManual({ ...manual, location: v })} placeholder="City, Country" />
+                    <Field label="LinkedIn" value={manual.linkedin} onChange={(v) => setManual({ ...manual, linkedin: v })} placeholder="linkedin.com/in/you" />
+                    <Field label="GitHub" value={manual.github} onChange={(v) => setManual({ ...manual, github: v })} placeholder="github.com/you" />
+                    <Field label="Portfolio / website" value={manual.website} onChange={(v) => setManual({ ...manual, website: v })} placeholder="yoursite.com" />
+                  </div>
+                </section>
+
+                <section className="space-y-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">Professional summary</h3>
+                    <p className="mt-0.5 text-xs text-slate-500">2–3 sentences on who you are, your strongest skills and what you want next.</p>
+                    <textarea
+                      value={manual.summary}
+                      onChange={(e) => setManual({ ...manual, summary: e.target.value })}
+                      rows={3}
+                      placeholder="Final-year Computer Science student with hands-on React and Python projects, seeking a software engineering internship."
+                      className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 text-sm focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
+                    />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">Skills</h3>
+                    <p className="mt-0.5 text-xs text-slate-500">Comma separated — languages, frameworks, tools and strengths.</p>
+                    <input
+                      value={manual.skills}
+                      onChange={(e) => setManual({ ...manual, skills: e.target.value })}
+                      placeholder="Python, React, SQL, Git, Communication"
+                      className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
+                    />
+                  </div>
+                </section>
+
+                <EntryList
+                  title="Work experience"
+                  hint="Internships, part-time and freelance work all count."
+                  items={manual.experience}
+                  onChange={(items) => setManual({ ...manual, experience: items })}
+                  addLabel="Add role"
+                  emptyText="No work experience yet? That is fine for a fresher — add projects instead."
+                  makeEmpty={() => ({ position: "", company: "", start_date: "", end_date: "", is_current: false, description: "" })}
+                  fields={[
+                    { k: "position", label: "Job title", placeholder: "Software Engineering Intern" },
+                    { k: "company", label: "Company", placeholder: "Acme Pvt Ltd" },
+                    { k: "start_date", label: "Start", placeholder: "Jun 2025" },
+                    { k: "end_date", label: "End", placeholder: "Aug 2025" },
+                    { k: "is_current", label: "I currently work here", type: "checkbox" },
+                    { k: "description", label: "What you did", placeholder: "One achievement per line — include numbers where you can.", type: "textarea" },
+                  ]}
+                />
+
+                <EntryList
+                  title="Education"
+                  hint="Most recent first. Include your degree, institution and years."
+                  items={manual.education}
+                  onChange={(items) => setManual({ ...manual, education: items })}
+                  addLabel="Add education"
+                  emptyText="Add your degree, diploma or school."
+                  makeEmpty={() => ({ degree: "", school: "", field_of_study: "", start_date: "", end_date: "", grade: "" })}
+                  fields={[
+                    { k: "degree", label: "Degree", placeholder: "B.Tech Computer Science" },
+                    { k: "school", label: "Institution", placeholder: "IIT Delhi" },
+                    { k: "field_of_study", label: "Field of study", placeholder: "Computer Science" },
+                    { k: "grade", label: "Grade / GPA", placeholder: "8.6 GPA" },
+                    { k: "start_date", label: "Start year", placeholder: "2021" },
+                    { k: "end_date", label: "End year", placeholder: "2025" },
+                  ]}
+                />
+
+                <EntryList
+                  title="Projects"
+                  hint="The strongest section for freshers — show what you built and the impact."
+                  items={manual.projects}
+                  onChange={(items) => setManual({ ...manual, projects: items })}
+                  addLabel="Add project"
+                  emptyText="Add 2–3 projects with real outcomes."
+                  makeEmpty={() => ({ title: "", link: "", technologies: "", description: "" })}
+                  fields={[
+                    { k: "title", label: "Project name", placeholder: "Resume Analyzer" },
+                    { k: "link", label: "Link", placeholder: "github.com/you/project" },
+                    { k: "technologies", label: "Tech stack", placeholder: "React, FastAPI, PostgreSQL" },
+                    { k: "description", label: "What it does & impact", placeholder: "Built an ATS checker used by 300+ students; cut review time by 60%.", type: "textarea" },
+                  ]}
+                />
+
+                <EntryList
+                  title="Certifications"
+                  hint="Courses, certifications and licences."
+                  items={manual.certifications}
+                  onChange={(items) => setManual({ ...manual, certifications: items })}
+                  addLabel="Add certification"
+                  emptyText="Optional — skip if you do not have any yet."
+                  makeEmpty={() => ({ name: "", issuer: "", issue_date: "", credential_url: "" })}
+                  fields={[
+                    { k: "name", label: "Certification", placeholder: "AWS Cloud Practitioner" },
+                    { k: "issuer", label: "Issuer", placeholder: "Amazon Web Services" },
+                    { k: "issue_date", label: "Date", placeholder: "2025" },
+                    { k: "credential_url", label: "Credential link", placeholder: "https://..." },
+                  ]}
+                />
+
+                <section>
+                  <h3 className="text-sm font-bold text-slate-900">Target job description <span className="font-normal text-slate-400">(optional)</span></h3>
+                  <p className="mt-0.5 text-xs text-slate-500">Paste it now and the studio pre-fills the Tailor tool for keyword alignment.</p>
+                  <textarea
+                    value={entryJd}
+                    onChange={(e) => setEntryJd(e.target.value)}
+                    rows={3}
+                    placeholder="Paste the job description you are targeting…"
+                    className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 text-sm focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
+                  />
+                </section>
               </div>
-              <textarea value={manual.summary} onChange={(e) => setManual({ ...manual, summary: e.target.value })} rows={2} placeholder="Short professional summary (optional)" className="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm" />
-              <input value={manual.skills} onChange={(e) => setManual({ ...manual, skills: e.target.value })} placeholder="Skills (comma separated)" className="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm" />
-              <textarea value={manual.experience} onChange={(e) => setManual({ ...manual, experience: e.target.value })} rows={2} placeholder="Experience — one role per line: Job title at Company (dates) — what you did" className="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm" />
-              <input value={manual.education} onChange={(e) => setManual({ ...manual, education: e.target.value })} placeholder="Education — e.g. B.Tech Computer Science, 2024" className="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm" />
             </div>
 
-            <div className="mt-6 flex flex-wrap gap-3">
-              <button onClick={createManual} disabled={busy} className="rounded-xl bg-orange-600 px-5 py-3 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50 flex items-center gap-2">
-                <Plus size={16} /> Create my resume
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <button
+                onClick={createManual}
+                disabled={busy || !manual.name.trim()}
+                className="rounded-xl bg-orange-600 px-5 py-3 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50 flex items-center gap-2"
+              >
+                {busy ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
+                {busy ? "Creating…" : "Create my resume"}
               </button>
               <button onClick={() => setEntry("freshLinkedin")} className="rounded-xl border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 hover:border-orange-400 hover:text-orange-600">Import LinkedIn</button>
               <button onClick={() => setEntry("freshGithub")} className="rounded-xl border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 hover:border-orange-400 hover:text-orange-600">Import GitHub</button>
             </div>
+            <p className="mt-3 text-xs text-slate-400">Scroll inside the panel for experience, education, projects and certifications.</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* Full builder for people starting from scratch */
+  if (entry === "fresh") {
+    return (
+      <div className="min-h-screen w-full bg-slate-50 text-slate-800">
+        <div className="px-8 py-7 bg-white border-b border-slate-200">
+          <button onClick={() => setEntry("choose")} className="text-sm text-slate-500 hover:text-orange-600 mb-2">← Back</button>
+          <p className="text-[11px] font-bold uppercase tracking-widest text-orange-600">Starting fresh</p>
+          <h1 className="text-3xl font-bold text-slate-900 mt-1">Build your resume</h1>
+          <p className="text-slate-500 mt-2">
+            Fill in what you have — only your name is required. You can edit everything later in the studio.
+          </p>
+        </div>
+
+        <div className="mx-auto max-w-4xl px-6 py-6 space-y-5">
+          {/* Basics */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5">
+            <h3 className="text-sm font-bold text-slate-900">Contact details</h3>
+            <p className="mt-0.5 text-xs text-slate-500">This line appears at the top of your resume.</p>
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Full name *" value={manual.name} onChange={(v) => setManual({ ...manual, name: v })} placeholder="Your full name" />
+              <Field label="Target role" value={manual.role} onChange={(v) => setManual({ ...manual, role: v })} placeholder="e.g. Software Engineer" />
+              <Field label="Email" value={manual.email} onChange={(v) => setManual({ ...manual, email: v })} placeholder="you@email.com" />
+              <Field label="Phone" value={manual.phone} onChange={(v) => setManual({ ...manual, phone: v })} placeholder="+91 98765 43210" />
+              <Field label="Location" value={manual.location} onChange={(v) => setManual({ ...manual, location: v })} placeholder="Bengaluru, India" />
+              <Field label="LinkedIn" value={manual.linkedin} onChange={(v) => setManual({ ...manual, linkedin: v })} placeholder="linkedin.com/in/you" />
+              <Field label="GitHub" value={manual.github} onChange={(v) => setManual({ ...manual, github: v })} placeholder="github.com/you" />
+              <Field label="Portfolio / website" value={manual.website} onChange={(v) => setManual({ ...manual, website: v })} placeholder="yoursite.com" />
+            </div>
+          </section>
+
+          {/* Summary + skills */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Professional summary</h3>
+              <p className="mt-0.5 text-xs text-slate-500">2–3 sentences on who you are, your strongest skills and what you want next.</p>
+              <textarea
+                value={manual.summary}
+                onChange={(e) => setManual({ ...manual, summary: e.target.value })}
+                rows={4}
+                placeholder="e.g. Final-year Computer Science student with hands-on experience building React and Python projects. Seeking a software engineering internship where I can ship user-facing features."
+                className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 text-sm focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
+              />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Skills</h3>
+              <p className="mt-0.5 text-xs text-slate-500">Comma separated — tools, languages, frameworks and strengths.</p>
+              <input
+                value={manual.skills}
+                onChange={(e) => setManual({ ...manual, skills: e.target.value })}
+                placeholder="Python, React, SQL, Git, Communication"
+                className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
+              />
+            </div>
+          </section>
+
+          <EntryList
+            title="Work experience"
+            hint="Internships, part-time and freelance work all count."
+            items={manual.experience}
+            onChange={(items) => setManual({ ...manual, experience: items })}
+            addLabel="Add role"
+            emptyText="No work experience yet — that is fine for a fresher. Add projects instead."
+            makeEmpty={() => ({ position: "", company: "", start_date: "", end_date: "", is_current: false, description: "" })}
+            fields={[
+              { k: "position", label: "Job title", placeholder: "Software Engineering Intern" },
+              { k: "company", label: "Company", placeholder: "Acme Pvt Ltd" },
+              { k: "start_date", label: "Start", placeholder: "Jun 2025" },
+              { k: "end_date", label: "End", placeholder: "Aug 2025" },
+              { k: "is_current", label: "I currently work here", type: "checkbox" },
+              { k: "description", label: "What you did", placeholder: "One achievement per line — include numbers where you can.", type: "textarea" },
+            ]}
+          />
+
+          <EntryList
+            title="Education"
+            hint="Most recent first. Include your degree, institution and years."
+            items={manual.education}
+            onChange={(items) => setManual({ ...manual, education: items })}
+            addLabel="Add education"
+            emptyText="Add your degree, diploma or school."
+            makeEmpty={() => ({ degree: "", school: "", field_of_study: "", start_date: "", end_date: "", grade: "" })}
+            fields={[
+              { k: "degree", label: "Degree", placeholder: "B.Tech Computer Science" },
+              { k: "school", label: "Institution", placeholder: "IIT Delhi" },
+              { k: "field_of_study", label: "Field of study", placeholder: "Computer Science" },
+              { k: "grade", label: "Grade / GPA", placeholder: "8.6 GPA" },
+              { k: "start_date", label: "Start year", placeholder: "2021" },
+              { k: "end_date", label: "End year", placeholder: "2025" },
+            ]}
+          />
+
+          <EntryList
+            title="Projects"
+            hint="The strongest section for freshers — show what you built and the impact."
+            items={manual.projects}
+            onChange={(items) => setManual({ ...manual, projects: items })}
+            addLabel="Add project"
+            emptyText="Add 2–3 projects with real outcomes."
+            makeEmpty={() => ({ title: "", link: "", technologies: "", description: "" })}
+            fields={[
+              { k: "title", label: "Project name", placeholder: "Resume Analyzer" },
+              { k: "link", label: "Link", placeholder: "github.com/you/project" },
+              { k: "technologies", label: "Tech stack", placeholder: "React, FastAPI, PostgreSQL" },
+              { k: "description", label: "What it does & impact", placeholder: "Built an ATS checker used by 300+ students; cut review time by 60%.", type: "textarea" },
+            ]}
+          />
+
+          <EntryList
+            title="Certifications"
+            hint="Courses, certifications and licences."
+            items={manual.certifications}
+            onChange={(items) => setManual({ ...manual, certifications: items })}
+            addLabel="Add certification"
+            emptyText="Optional — skip if you do not have any yet."
+            makeEmpty={() => ({ name: "", issuer: "", issue_date: "", credential_url: "" })}
+            fields={[
+              { k: "name", label: "Certification", placeholder: "AWS Cloud Practitioner" },
+              { k: "issuer", label: "Issuer", placeholder: "Amazon Web Services" },
+              { k: "issue_date", label: "Date", placeholder: "2025" },
+              { k: "credential_url", label: "Credential link", placeholder: "https://..." },
+            ]}
+          />
+
+          {/* Optional JD */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5">
+            <h3 className="text-sm font-bold text-slate-900">Target job description <span className="font-normal text-slate-400">(optional)</span></h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Paste it now and the studio will pre-fill the Tailor tool so you can align keywords after creating.
+            </p>
+            <textarea
+              value={entryJd}
+              onChange={(e) => setEntryJd(e.target.value)}
+              rows={4}
+              placeholder="Paste the job description you are targeting…"
+              className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 text-sm focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
+            />
+          </section>
+
+          <div className="flex flex-wrap items-center gap-3 pb-4">
+            <button
+              onClick={createManual}
+              disabled={busy || !manual.name.trim()}
+              className="rounded-xl bg-orange-600 px-6 py-3 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50 flex items-center gap-2"
+            >
+              {busy ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
+              {busy ? "Creating…" : "Create my resume"}
+            </button>
+            <button onClick={() => setEntry("choose")} className="rounded-xl border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 hover:border-orange-400 hover:text-orange-600">
+              Cancel
+            </button>
+            <p className="text-xs text-slate-400">You can save and edit at any time.</p>
           </div>
         </div>
       </div>
@@ -824,6 +1177,22 @@ export default function ResumeStudio() {
                   </button>
                 </div>
 
+                {section === "basics" && (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <Field label="Full name" value={candidateName} onChange={setCandidateName} placeholder="Your full name" />
+                      <Field label="Target role" value={draft.target_role || ""} onChange={(v) => patch("target_role", v)} placeholder="e.g. Software Engineer" />
+                      <Field label="Email" value={draft.contact?.email || ""} onChange={(v) => patch("contact", { ...draft.contact, email: v })} placeholder="you@email.com" />
+                      <Field label="Phone" value={draft.contact?.phone || ""} onChange={(v) => patch("contact", { ...draft.contact, phone: v })} placeholder="+91 98765 43210" />
+                      <Field label="Location" value={draft.contact?.location || ""} onChange={(v) => patch("contact", { ...draft.contact, location: v })} placeholder="Bengaluru, India" />
+                      <Field label="LinkedIn" value={draft.contact?.linkedin || ""} onChange={(v) => patch("contact", { ...draft.contact, linkedin: v })} placeholder="linkedin.com/in/you" />
+                      <Field label="GitHub" value={draft.contact?.github || ""} onChange={(v) => patch("contact", { ...draft.contact, github: v })} placeholder="github.com/you" />
+                      <Field label="Portfolio / website" value={draft.contact?.website || ""} onChange={(v) => patch("contact", { ...draft.contact, website: v })} placeholder="yoursite.com" />
+                    </div>
+                    <p className="text-xs text-slate-500">This contact line appears at the top of your resume and in PDF/DOCX exports.</p>
+                  </div>
+                )}
+
                 {section === "summary" && (
                   <textarea value={draft.summary || ""} onChange={(e) => patch("summary", e.target.value)} rows={9} placeholder="Write a 2–3 sentence professional summary…" className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm leading-relaxed text-slate-800 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100" />
                 )}
@@ -890,6 +1259,8 @@ export default function ResumeStudio() {
                     templateId={draft.template}
                     data={{
                       title: displayName || "Your Name",
+                      targetRole: draft.target_role || "",
+                      contact: draft.contact || emptyContact(),
                       summary: draft.summary || "",
                       skills: draft.skills || [],
                       experience: draft.experience || [],
@@ -1006,6 +1377,8 @@ export default function ResumeStudio() {
                           headers: { "Content-Type": "application/json" },
                           body: JSON.stringify({
                             candidate_name: candidateName,
+                            target_role: updated.target_role,
+                            contact: updated.contact,
                             summary: updated.summary,
                             skills: updated.skills,
                             experience: updated.experience,
@@ -1034,6 +1407,146 @@ export default function ResumeStudio() {
         </>
       )}
     </div>
+  );
+}
+
+function EntryList({
+  title,
+  hint,
+  items,
+  onChange,
+  fields,
+  makeEmpty,
+  addLabel,
+  emptyText,
+}: {
+  title: string;
+  hint?: string;
+  items: any[];
+  onChange: (items: any[]) => void;
+  fields: {
+    k: string;
+    label: string;
+    placeholder?: string;
+    type?: "text" | "textarea" | "checkbox";
+  }[];
+  makeEmpty: () => any;
+  addLabel: string;
+  emptyText?: string;
+}) {
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900">{title}</h3>
+          {hint && <p className="mt-0.5 text-xs text-slate-500">{hint}</p>}
+        </div>
+        <button
+          type="button"
+          onClick={() => onChange([...items, makeEmpty()])}
+          className="flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-orange-400 hover:text-orange-600"
+        >
+          <Plus size={13} /> {addLabel}
+        </button>
+      </div>
+
+      <div className="mt-4 space-y-3">
+        {items.length === 0 && (
+          <p className="rounded-xl border border-dashed border-slate-200 px-4 py-3 text-xs text-slate-400">
+            {emptyText || "Nothing added yet."}
+          </p>
+        )}
+        {items.map((item, i) => (
+          <div key={i} className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                {title} {i + 1}
+              </span>
+              <button
+                type="button"
+                onClick={() => onChange(items.filter((_, n) => n !== i))}
+                className="text-slate-400 hover:text-red-500"
+                aria-label={`Remove ${title} ${i + 1}`}
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {fields.map((f) => {
+                const value = item[f.k] ?? "";
+                const set = (v: any) => {
+                  const next = [...items];
+                  next[i] = { ...next[i], [f.k]: v };
+                  onChange(next);
+                };
+                if (f.type === "checkbox") {
+                  return (
+                    <label key={f.k} className="flex items-center gap-2 text-sm text-slate-600 sm:col-span-2">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(value)}
+                        onChange={(e) => set(e.target.checked)}
+                        className="h-4 w-4 accent-orange-600"
+                      />
+                      {f.label}
+                    </label>
+                  );
+                }
+                if (f.type === "textarea") {
+                  return (
+                    <label key={f.k} className="block sm:col-span-2">
+                      <span className="mb-1 block text-xs font-semibold text-slate-500">{f.label}</span>
+                      <textarea
+                        value={value}
+                        onChange={(e) => set(e.target.value)}
+                        rows={3}
+                        placeholder={f.placeholder}
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
+                      />
+                    </label>
+                  );
+                }
+                return (
+                  <label key={f.k} className="block">
+                    <span className="mb-1 block text-xs font-semibold text-slate-500">{f.label}</span>
+                    <input
+                      value={value}
+                      onChange={(e) => set(e.target.value)}
+                      placeholder={f.placeholder}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function Field({
+  label,
+  value,
+  onChange,
+  placeholder,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+}) {
+  return (
+    <label className="block">
+      <span className="mb-1 block text-xs font-semibold text-slate-500">{label}</span>
+      <input
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
+      />
+    </label>
   );
 }
 

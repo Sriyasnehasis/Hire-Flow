@@ -7,9 +7,26 @@ def compile_resume_text(resume) -> str:
     so that it can be used for ATS checks, search keyword matching, and AI recommendations.
     """
     parts = []
-    
+
+    contact = {}
+    if getattr(resume, "parsed_contact", None):
+        try:
+            contact = json.loads(resume.parsed_contact) or {}
+        except Exception:
+            contact = {}
+    contact_line = " | ".join(
+        str(contact.get(k)).strip()
+        for k in ("email", "phone", "location", "linkedin", "github", "website")
+        if contact.get(k)
+    )
+    if contact_line:
+        parts.append(contact_line)
+
     if resume.title:
         parts.append(f"Title: {resume.title}")
+
+    if getattr(resume, "target_role", None):
+        parts.append(f"Target Role: {resume.target_role}")
         
     if resume.summary:
         parts.append(f"Professional Summary:\n{resume.summary}")

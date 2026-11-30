@@ -42,6 +42,9 @@ export default function MinimalTemplate({ data, scale }: Props) {
         >
           {data.title || "Your Name"}
         </h1>
+        {data.targetRole && (
+          <p style={{ fontSize: 11, color: textLight, marginBottom: 2 }}>{data.targetRole}</p>
+        )}
         {data.contact && (
           <div
             className="flex flex-wrap gap-x-4 gap-y-1"
@@ -51,6 +54,8 @@ export default function MinimalTemplate({ data, scale }: Props) {
             {data.contact.phone && <span>{data.contact.phone}</span>}
             {data.contact.location && <span>{data.contact.location}</span>}
             {data.contact.linkedin && <span>{data.contact.linkedin}</span>}
+            {data.contact.github && <span>{data.contact.github}</span>}
+            {data.contact.website && <span>{data.contact.website}</span>}
           </div>
         )}
       </div>
