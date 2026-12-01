@@ -16,12 +16,15 @@ export default function OAuthCallbackPage() {
 
   useEffect(() => {
     const run = async () => {
-      const token = new URLSearchParams(window.location.search).get(
-        "access_token",
-      );
+      const search = new URLSearchParams(window.location.search);
+      const token = search.get("access_token");
       if (!token) {
         setStatus("error");
-        setMessage("OAuth sign-in failed. No token received.");
+        setMessage(
+          search.get("error")
+            ? "Google sign-in was cancelled. Please try again."
+            : "OAuth sign-in failed. No token received.",
+        );
         setTimeout(() => router.replace("/auth/login"), 3000);
         return;
       }

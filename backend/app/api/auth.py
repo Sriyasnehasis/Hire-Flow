@@ -4,7 +4,7 @@ import asyncio
 import io
 import sys
 from typing import Optional
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import pdfplumber
 from docx import Document
@@ -235,8 +235,32 @@ GOOGLE_REDIRECT_URI = os.getenv(
 )
 FRONTEND_URL = os.getenv("FRONTEND_URL", "https://careerzene.com")
 
+# Origins the OAuth callback may hand the user back to. The frontend sends its
+# own origin through `state`, which lets sign-in return to whichever domain the
+# user started on (careerzene.com, www, or the Vercel preview) instead of
+# trusting a single FRONTEND_URL value. Allowlisting keeps this from becoming an
+# open redirect.
+_ALLOWED_FRONTEND_ORIGINS = {
+    "https://careerzene.com",
+    "https://www.careerzene.com",
+    "https://careerzene.vercel.app",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+}
 
-def _oauth_success_redirect(user: User) -> RedirectResponse:
+
+def _frontend_origin(state: Optional[str] = None) -> str:
+    """Pick the frontend base URL for the post-OAuth redirect."""
+    if state:
+        candidate = state.strip().rstrip("/")
+        if candidate in _ALLOWED_FRONTEND_ORIGINS:
+            return candidate
+    return FRONTEND_URL.rstrip("/")
+
+
+def _oauth_success_redirect(
+    user: User, state: Optional[str] = None
+) -> RedirectResponse:
     access_token = security_service.create_access_token({"sub": str(user.id)})
     refresh_token = security_service.create_refresh_token({"sub": str(user.id)})
     params = urlencode(
@@ -245,7 +269,7 @@ def _oauth_success_redirect(user: User) -> RedirectResponse:
             "refresh_token": refresh_token,
         }
     )
-    return RedirectResponse(f"{FRONTEND_URL}/auth/oauth-callback?{params}")
+    return RedirectResponse(f"{_frontend_origin(state)}/auth/oauth-callback?{params}")
 
 
 async def _process_github_code(code: str, db: Session, redirect_uri: Optional[str] = None) -> User:
@@ -461,7 +485,7 @@ async def github_direct_login(
 
 
 @router.get("/google/login")
-async def google_login():
+async def google_login(state: Optional[str] = None):
     """Step 1: Send user to Google OAuth consent screen."""
     if not GOOGLE_CLIENT_ID:
         raise HTTPException(
@@ -469,22 +493,38 @@ async def google_login():
             detail="Google OAuth is not configured",
         )
 
-    params = urlencode(
-        {
-            "client_id": GOOGLE_CLIENT_ID,
-            "redirect_uri": GOOGLE_REDIRECT_URI,
-            "response_type": "code",
-            "scope": "openid email profile",
-            "access_type": "offline",
-            "prompt": "consent",
-        }
+    params = {
+        "client_id": GOOGLE_CLIENT_ID,
+        "redirect_uri": GOOGLE_REDIRECT_URI,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "access_type": "offline",
+        "prompt": "consent",
+    }
+    # Echo the caller's origin so the callback returns to the domain they
+    # started on; validated against the allowlist in _frontend_origin.
+    if state:
+        params["state"] = state
+    return RedirectResponse(
+        f"https://accounts.google.com/o/oauth2/v2/auth?{urlencode(params)}"
     )
-    return RedirectResponse(f"https://accounts.google.com/o/oauth2/v2/auth?{params}")
 
 
 @router.get("/google/callback")
-async def google_callback(code: str, db: Session = Depends(get_db)):
+async def google_callback(
+    code: Optional[str] = None,
+    state: Optional[str] = None,
+    error: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
     """Step 2: Exchange Google code, create/login user, then redirect to frontend."""
+    if not code:
+        # User cancelled the consent screen (or Google returned an error).
+        # Send them back to the app instead of showing a raw JSON 422.
+        reason = quote(error or "access_denied")
+        return RedirectResponse(
+            f"{_frontend_origin(state)}/auth/oauth-callback?error={reason}"
+        )
     if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -557,7 +597,7 @@ async def google_callback(code: str, db: Session = Depends(get_db)):
             seed_initial_user_data(db, user.id)
         except Exception as seed_err:
             print(f"[OAuth Seed Error] {seed_err}")
-        return _oauth_success_redirect(user)
+        return _oauth_success_redirect(user, state)
 
 
 @router.get("/user/{user_id}")

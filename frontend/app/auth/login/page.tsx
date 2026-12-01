@@ -16,7 +16,7 @@ import {
 import { SiteLogo } from "@/components/SiteLogo";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 import { useAuthStore } from "@/hooks/useAuth";
-import { githubCallbackUrl, googleLoginUrl } from "@/lib/oauth";
+import { githubCallbackUrl, googleAuthUrl } from "@/lib/oauth";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -91,10 +91,9 @@ export default function LoginPage() {
     : `${rawApiUrl}/api/v1`;
 
   /**
-   * Render's free tier spins down after inactivity, and hitting an OAuth
-   * endpoint on a sleeping dyno makes the browser land on Render's raw
-   * "service waking up" page. Warm the backend as soon as this page loads,
-   * and wait for that same warm-up before handing the user to Google.
+   * Render's free tier spins down after inactivity, so the first request after
+   * a quiet spell can take ~30s. Warm the backend as soon as this page loads so
+   * the provider callback (which does run on Render) doesn't stall.
    */
   const warmRef = useRef<Promise<void> | null>(null);
   const warmBackend = useCallback(() => {
@@ -118,19 +117,18 @@ export default function LoginPage() {
   }, [warmBackend]);
 
   /**
-   * GitHub OAuth: Build the GitHub authorization URL directly in the browser.
-   * This avoids hitting the Render backend (which may be sleeping) before
-   * GitHub's consent screen Ã¢â‚¬â€ the backend is only contacted AFTER GitHub
-   * redirects back with the code.
-   *
-   * Google OAuth: Still needs the backend redirect (server-side secret), so
-   * we ping the health endpoint first to wake the Render dyno.
+   * GitHub and Google OAuth both build their authorization URL in the browser.
+   * That matters for the free-tier backend: a document navigation to the
+   * backend's own OAuth endpoint makes the browser load a Render URL, and a
+   * sleeping dyno shows Render's raw "service waking up" page instead of the
+   * consent screen. The backend is only contacted when the provider redirects
+   * back to the callback, and the mount-time warm-up keeps that hop fast.
    */
-  const handleOAuthLogin = useCallback(async (provider: "google" | "github") => {
+  const handleOAuthLogin = useCallback((provider: "google" | "github") => {
     setOauthLoading(provider);
 
     if (provider === "github") {
-      // Build GitHub OAuth URL client-side Ã¢â‚¬â€ no Render cold-start delay
+      // Build GitHub OAuth URL client-side — no Render cold-start delay
       const githubClientId =
         process.env.NEXT_PUBLIC_GITHUB_CLIENT_ID || "Ov23liBmLHUa5LRHPnZG";
       const callbackUrl = githubCallbackUrl();
@@ -145,13 +143,9 @@ export default function LoginPage() {
       return;
     }
 
-    // Google: redirect to backend OAuth endpoint.
-    // Wait for the dyno to wake first so the browser doesn't show Render's
-    // cold-start page instead of Google's consent screen.
-    const googleUrl = googleLoginUrl(apiBase);
-    await warmBackend();
-    window.location.href = googleUrl;
-  }, [apiBase, warmBackend]);
+    // Google: go straight to Google's consent screen, never through Render.
+    window.location.href = googleAuthUrl();
+  }, []);
 
   return (
     <div className="min-h-screen bg-bg flex items-center justify-center relative overflow-hidden px-4 font-sans text-text transition-colors duration-200">
