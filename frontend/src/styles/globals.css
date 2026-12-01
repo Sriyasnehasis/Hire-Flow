@@ -264,6 +264,33 @@ body.nav-open {
 
 html.dark { color-scheme: dark; }
 
+/* The workspace root itself carries `bg-slate-50 text-slate-800`. The
+   descendant rules below can't reach it, so paint the canvas explicitly. */
+.dark .workspace-themed { background-color: var(--bg); color: var(--text); }
+
+/* Native inputs/selects/textareas have browser-white fills and were the main
+   source of bright blocks in dark mode. Theme them as inset, raised fields. */
+.dark .workspace-themed input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+.dark .workspace-themed textarea,
+.dark .workspace-themed select {
+  background-color: var(--bg);
+  border-color: var(--border);
+  color: var(--text);
+}
+.dark .workspace-themed input[type="checkbox"],
+.dark .workspace-themed input[type="radio"] { accent-color: var(--accent); }
+.dark .workspace-themed select option { background-color: var(--bg-surface); color: var(--text); }
+.dark .workspace-themed input[type="file"] { color: var(--text-muted); }
+.dark .workspace-themed input[type="file"]::file-selector-button {
+  background-color: var(--bg-raised);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 0.35rem 0.75rem;
+  margin-right: 0.75rem;
+  cursor: pointer;
+}
+
 .dark .workspace-themed [class~="bg-white"] { background-color: var(--bg-surface); }
 .dark .workspace-themed [class~="bg-slate-50"] { background-color: var(--bg); }
 .dark .workspace-themed [class~="bg-slate-50/60"],
