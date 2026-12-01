@@ -9,7 +9,9 @@ name: Keep backend warm
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    # Every 5 minutes (GitHub's minimum) leaves margin under Render's ~15
+    # minute spin-down threshold even when scheduled runs are delayed.
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 permissions: {}
