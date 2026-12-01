@@ -13,7 +13,7 @@ import {
   Plus
 } from "lucide-react";
 import { ATSGauge } from "@/components/ATSGauge";
-import { apiFetch } from "@/lib/api";
+import { apiGetJson } from "@/lib/api";
 
 export default function Dashboard() {
   const [userName, setUserName] = useState("Professional");
@@ -45,33 +45,41 @@ export default function Dashboard() {
       }
 
       setLoadError(null);
-      try {
-        const [resumesRes, appsRes, interviewsRes] = await Promise.all([
-          apiFetch("/resumes", { timeoutMs: 15000 }),
-          apiFetch("/applications", { timeoutMs: 15000 }),
-          apiFetch("/interviews/past-sessions", { timeoutMs: 15000 }),
-        ]);
 
-        if (resumesRes.ok) {
-          const resumesData = await resumesRes.json();
-          setResumes(Array.isArray(resumesData) ? resumesData : (resumesData?.resumes || []));
-        }
-        if (appsRes.ok) {
-          const appsData = await appsRes.json();
-          setApplications(Array.isArray(appsData) ? appsData : (appsData?.applications || []));
-        }
-        if (interviewsRes.ok) {
-          const interviewsData = await interviewsRes.json();
-          setInterviews(Array.isArray(interviewsData) ? interviewsData : (interviewsData?.sessions || []));
-        }
-      } catch (err) {
-        console.error("Failed to fetch dashboard metrics", err);
-        setLoadError(
-          err instanceof Error ? err.message : "Could not reach the server.",
-        );
-      } finally {
-        setLoading(false);
+      // Read all three resources in parallel and let the cache satisfy repeats
+      // (DashboardLayout also reads /resumes, so this is a single request).
+      const [resumesRes, appsRes, interviewsRes] = await Promise.allSettled([
+        apiGetJson<any>("/resumes"),
+        apiGetJson<any>("/applications"),
+        apiGetJson<any>("/interviews/past-sessions"),
+      ]);
+
+      const list = (value: any, key: string) =>
+        Array.isArray(value) ? value : value?.[key] || [];
+
+      if (resumesRes.status === "fulfilled") {
+        setResumes(list(resumesRes.value, "resumes"));
       }
+      if (appsRes.status === "fulfilled") {
+        setApplications(list(appsRes.value, "applications"));
+      }
+      if (interviewsRes.status === "fulfilled") {
+        setInterviews(list(interviewsRes.value, "sessions"));
+      }
+
+      const failures = [resumesRes, appsRes, interviewsRes].filter(
+        (result) => result.status === "rejected",
+      );
+      // Partial data is still useful; only surface an error when nothing at all
+      // could be loaded.
+      if (failures.length === 3) {
+        const reason = (failures[0] as PromiseRejectedResult).reason;
+        setLoadError(
+          reason instanceof Error ? reason.message : "Could not reach the server.",
+        );
+      }
+
+      setLoading(false);
     };
 
     fetchDashboardData();

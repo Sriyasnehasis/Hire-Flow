@@ -1,5 +1,5 @@
 "use client";
-import { API_ORIGIN } from "@/lib/api";
+import { API_ORIGIN, prefetchDashboard } from "@/lib/api";
 
 import { useState, useCallback, useEffect, useRef } from "react";
 import Link from "next/link";
@@ -57,9 +57,12 @@ export default function LoginPage() {
           if (!userData.profession) {
             router.push("/auth/onboarding");
           } else {
+            // Start the dashboard reads now so they land on a warm cache.
+            prefetchDashboard();
             router.push("/dashboard");
           }
         } else {
+          prefetchDashboard();
           router.push("/dashboard");
         }
       } else {

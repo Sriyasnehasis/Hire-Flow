@@ -1,5 +1,5 @@
 "use client";
-import { API_ORIGIN } from "@/lib/api";
+import { API_ORIGIN, prefetchDashboard } from "@/lib/api";
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -50,6 +50,8 @@ export default function OAuthCallbackPage() {
           setUser(me);
           setStatus("success");
           setMessage("Welcome back! Redirecting...");
+          // Prime the dashboard reads while this screen is still visible.
+          prefetchDashboard();
           setTimeout(() => {
             if (!me.profession) {
               router.replace("/auth/onboarding");

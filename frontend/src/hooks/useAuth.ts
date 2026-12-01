@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { clearApiCache } from "@/lib/api";
 
 interface AuthState {
   token: string | null;
@@ -31,6 +32,8 @@ export const useAuthStore = create<AuthState>((set) => ({
   user: readUser(),
   setToken: (token: string) => {
     if (hasStorage()) window.localStorage.setItem("token", token);
+    // A new session must never read the previous user's cached responses.
+    clearApiCache();
     set({ token });
   },
   setUser: (user: any) => {
@@ -42,6 +45,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       window.localStorage.removeItem("token");
       window.localStorage.removeItem("user");
     }
+    clearApiCache();
     set({ token: null, user: null });
   },
   hydrateAuth: () => set({ token: readToken(), user: readUser() }),

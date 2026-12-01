@@ -30,7 +30,7 @@ import { CommandBar } from "@/components/CommandBar";
 import { FloatingActionRing } from "@/components/FloatingActionRing";
 import { SiteLogo } from "@/components/SiteLogo";
 import { useAuthStore } from "@/hooks/useAuth";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, apiGetJson, ApiError } from "@/lib/api";
 
 const navSections = [
   {
@@ -113,17 +113,15 @@ export default function DashboardLayout({
       : `CareerZene | Welcome, ${name}`;
 
     // Verify token validity and compute real career health score.
-    // Timeouts are essential: a sleeping backend must not leave this at "Loading..." forever.
+    // One parallel batch instead of the previous `/users/me` → profile-data →
+    // /resumes waterfall: three round trips used to mean 3x the latency.
     (async () => {
       try {
-        const meRes = await apiFetch("/users/me", { timeoutMs: 12000 });
-        if (meRes.status === 401) {
-          useAuthStore.getState().logout();
-          router.push("/auth/login");
-          return;
-        }
-        if (!meRes.ok) throw new Error("Profile check failed");
-        const me = await meRes.json();
+        const [me, pd, rv] = await Promise.all([
+          apiGetJson<any>("/users/me"),
+          apiGetJson<any>("/users/me/profile-data").catch(() => null),
+          apiGetJson<any>("/resumes").catch(() => null),
+        ]);
 
         const checks = [
           !!me.full_name,
@@ -136,27 +134,20 @@ export default function DashboardLayout({
         const weights = [12, 12, 15, 10, 8, 8];
         let score = checks.reduce((acc, ok, i) => acc + (ok ? weights[i] : 0), 0);
 
-        try {
-          const pdRes = await apiFetch("/users/me/profile-data", { timeoutMs: 8000 });
-          if (pdRes.ok) {
-            const pd = await pdRes.json();
-            if (pd.years_of_experience > 0) score += 8;
-            if (pd.preferred_roles?.length > 0) score += 9;
-            if (pd.primary_skills?.length > 0) score += 9;
-          }
-        } catch (_) { /* optional check */ }
+        if (pd?.years_of_experience > 0) score += 8;
+        if (pd?.preferred_roles?.length > 0) score += 9;
+        if (pd?.primary_skills?.length > 0) score += 9;
 
-        try {
-          const rvRes = await apiFetch("/resumes", { timeoutMs: 8000 });
-          if (rvRes.ok) {
-            const rv = await rvRes.json();
-            const hasResume = Array.isArray(rv) ? rv.length > 0 : (rv?.resumes?.length > 0);
-            if (hasResume) score += 9;
-          }
-        } catch (_) { /* optional check */ }
+        const hasResume = Array.isArray(rv) ? rv.length > 0 : rv?.resumes?.length > 0;
+        if (hasResume) score += 9;
 
         setCareerHealth(Math.min(score, 100));
       } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          useAuthStore.getState().logout();
+          router.push("/auth/login");
+          return;
+        }
         console.log("Career health check failed:", err);
         setCareerHealth(-1); // sentinel: unavailable
       }
