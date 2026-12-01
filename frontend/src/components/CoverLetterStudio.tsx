@@ -185,7 +185,7 @@ export default function CoverLetterStudio() {
   const downloadPdf = async () => {
     const node = paperRef.current;
     if (!node) return;
-    const t = toast.loading("Rendering PDFâ€¦");
+    const t = toast.loading("Rendering PDF…");
     try {
       const canvas = await html2canvas(node, {
         scale: 2,
@@ -251,7 +251,7 @@ export default function CoverLetterStudio() {
         {/* Form */}
         <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
           <h2 className="text-xl font-bold text-slate-900">Write a cover letter</h2>
-          <p className="text-sm text-slate-500">We use real achievements from your resume â€” nothing invented.</p>
+          <p className="text-sm text-slate-500">We use real achievements from your resume — nothing invented.</p>
 
           <div className="grid grid-cols-2 gap-3">
             <input value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} placeholder="Full name" className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm" />
@@ -262,13 +262,13 @@ export default function CoverLetterStudio() {
             <input value={form.job_title} onChange={(e) => setForm({ ...form, job_title: e.target.value })} placeholder="Target role" className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm" />
           </div>
           <input value={form.skills} onChange={(e) => setForm({ ...form, skills: e.target.value })} placeholder="Key skills (comma separated)" className="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm" />
-          <textarea value={form.job_description} onChange={(e) => setForm({ ...form, job_description: e.target.value })} rows={6} placeholder="Paste the job descriptionâ€¦" className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm" />
+          <textarea value={form.job_description} onChange={(e) => setForm({ ...form, job_description: e.target.value })} rows={6} placeholder="Paste the job description…" className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm" />
           <select value={form.tone} onChange={(e) => setForm({ ...form, tone: e.target.value })} className="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm">
             {TONES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
           </select>
           <button onClick={generate} disabled={loading} className="w-full rounded-xl bg-orange-600 px-5 py-3 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50 flex items-center justify-center gap-2">
             {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
-            {loading ? "Writingâ€¦" : "Generate cover letter"}
+            {loading ? "Writing…" : "Generate cover letter"}
           </button>
         </div>
 
