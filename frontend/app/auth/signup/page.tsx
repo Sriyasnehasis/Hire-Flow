@@ -1,7 +1,7 @@
 "use client";
 import { API_ORIGIN } from "@/lib/api";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
@@ -107,6 +107,33 @@ export default function SignupPage() {
   const rawApiUrl = API_ORIGIN;
   const apiBase = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawApiUrl}/api/v1`;
 
+  /**
+   * Render's free tier spins down after inactivity, and hitting an OAuth
+   * endpoint on a sleeping dyno makes the browser land on Render's raw
+   * "service waking up" page. Warm the backend as soon as this page loads,
+   * and wait for that same warm-up before handing the user to Google.
+   */
+  const warmRef = useRef<Promise<void> | null>(null);
+  const warmBackend = useCallback(() => {
+    if (!warmRef.current) {
+      warmRef.current = Promise.race([
+        fetch(`${apiBase}/health`, { cache: "no-store" }).then(() => undefined),
+        new Promise<void>((_, reject) =>
+          setTimeout(() => reject(new Error("timeout")), 45000),
+        ),
+      ]).catch(() => {
+        // Timeout or network error: allow a later click to retry. We still
+        // redirect after a failure — the health hit keeps the dyno booting.
+        warmRef.current = null;
+      });
+    }
+    return warmRef.current;
+  }, [apiBase]);
+
+  useEffect(() => {
+    void warmBackend();
+  }, [warmBackend]);
+
   const handleOAuthLogin = useCallback(async (provider: "google" | "github") => {
     setOauthLoading(provider);
 
@@ -126,10 +153,13 @@ export default function SignupPage() {
       return;
     }
 
-    // Google: redirect to backend OAuth endpoint
+    // Google: redirect to backend OAuth endpoint.
+    // Wait for the dyno to wake first so the browser doesn't show Render's
+    // cold-start page instead of Google's consent screen.
     const googleUrl = googleLoginUrl(apiBase);
+    await warmBackend();
     window.location.href = googleUrl;
-  }, [apiBase]);
+  }, [apiBase, warmBackend]);
 
   return (
     <div className="min-h-screen bg-bg flex items-center justify-center relative overflow-hidden px-4 font-sans text-text transition-colors duration-200">
