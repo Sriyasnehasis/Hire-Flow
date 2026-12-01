@@ -22,6 +22,8 @@ import {
   Bell,
   Loader2,
   Building2,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 import { CommandBar } from "@/components/CommandBar";
@@ -75,6 +77,18 @@ export default function DashboardLayout({
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [sidebarHidden, setSidebarHidden] = useState(false);
+
+  // Restore the desktop sidebar preference once on mount.
+  useEffect(() => {
+    if (localStorage.getItem("cz-sidebar-hidden") === "1") setSidebarHidden(true);
+  }, []);
+
+  const toggleSidebar = () => {
+    const next = !sidebarHidden;
+    setSidebarHidden(next);
+    localStorage.setItem("cz-sidebar-hidden", next ? "1" : "0");
+  };
   const [userName, setUserName] = useState("Professional");
   const [isMac, setIsMac] = useState(false);
   const [careerHealth, setCareerHealth] = useState<number | null>(null);
@@ -295,9 +309,16 @@ export default function DashboardLayout({
       <CommandBar />
       <FloatingActionRing />
 
-      <div className="hidden lg:block w-72 h-full shrink-0">
-        <Sidebar />
-      </div>
+      <motion.div
+        initial={false}
+        animate={{ width: sidebarHidden ? 0 : 288 }}
+        transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+        className="hidden lg:block h-full shrink-0 overflow-hidden"
+      >
+        <div className="w-72 h-full">
+          <Sidebar />
+        </div>
+      </motion.div>
 
       <div className="flex-1 flex flex-col h-full overflow-hidden">
         <header className="h-20 flex items-center justify-between px-8 bg-bg-surface border-b border-border z-40">
@@ -307,6 +328,15 @@ export default function DashboardLayout({
               className="lg:hidden p-2 hover:bg-bg-raised rounded-lg"
             >
               <Menu size={20} />
+            </button>
+            <button
+              onClick={toggleSidebar}
+              title={sidebarHidden ? "Show sidebar" : "Hide sidebar"}
+              aria-label={sidebarHidden ? "Show sidebar" : "Hide sidebar"}
+              aria-pressed={sidebarHidden}
+              className="hidden lg:inline-flex p-2 text-text-muted hover:text-text hover:bg-bg-raised rounded-lg transition-colors"
+            >
+              {sidebarHidden ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={20} />}
             </button>
             <div className="hidden md:flex items-center gap-2 px-3 py-1.5 bg-bg-raised border border-border rounded-full text-[10px] font-bold text-text-muted">
               <CommandIcon size={12} />
