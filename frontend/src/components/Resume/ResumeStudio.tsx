@@ -612,7 +612,7 @@ export default function ResumeStudio() {
   /* ── Entry screen: two clear paths ─────────────────────────────────── */
   if (entry === "choose") {
     return (
-      <div className="min-h-screen w-full bg-slate-50 text-slate-800">
+      <div className="workspace-themed min-h-screen w-full bg-slate-50 text-slate-800">
         <div className="px-8 py-8 bg-white border-b border-slate-200">
           <p className="text-[11px] font-bold uppercase tracking-widest text-orange-600">Resume Builder</p>
           <h1 className="text-3xl font-bold text-slate-900 mt-1">Let&apos;s build your resume</h1>
@@ -833,7 +833,7 @@ export default function ResumeStudio() {
   /* Full builder for people starting from scratch */
   if (entry === "fresh") {
     return (
-      <div className="min-h-screen w-full bg-slate-50 text-slate-800">
+      <div className="workspace-themed min-h-screen w-full bg-slate-50 text-slate-800">
         <div className="px-8 py-7 bg-white border-b border-slate-200">
           <button onClick={() => setEntry("choose")} className="text-sm text-slate-500 hover:text-orange-600 mb-2">← Back</button>
           <p className="text-[11px] font-bold uppercase tracking-widest text-orange-600">Starting fresh</p>
@@ -991,7 +991,7 @@ export default function ResumeStudio() {
   if (entry === "freshLinkedin" || entry === "freshGithub") {
     const isLinkedIn = entry === "freshLinkedin";
     return (
-      <div className="min-h-screen w-full bg-slate-50 text-slate-800">
+      <div className="workspace-themed min-h-screen w-full bg-slate-50 text-slate-800">
         <div className="px-8 py-8 bg-white border-b border-slate-200">
           <button onClick={() => setEntry("choose")} className="text-sm text-slate-500 hover:text-orange-600 mb-2">← Back</button>
           <h1 className="text-2xl font-bold text-slate-900">{isLinkedIn ? "Import from LinkedIn" : "Import from GitHub"}</h1>
@@ -1053,7 +1053,7 @@ export default function ResumeStudio() {
   }
 
   return (
-    <div className="min-h-screen w-full bg-slate-50 text-slate-800">
+    <div className="workspace-themed min-h-screen w-full bg-slate-50 text-slate-800">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 px-8 py-6 bg-white border-b border-slate-200">
         <div>
@@ -1254,7 +1254,7 @@ export default function ResumeStudio() {
                 <span className="rounded-md bg-orange-50 text-orange-700 px-2 py-1 text-xs font-semibold capitalize">{draft.template}</span>
               </div>
               <div ref={previewRef} className="relative flex justify-center bg-slate-100 overflow-hidden" style={{ height: Math.round(1123 * scale + 24) }}>
-                <div ref={pageRef} className="absolute top-3 shadow-xl border border-slate-200 bg-white" style={{ width: 794, left: "50%", marginLeft: -397, transform: `scale(${scale})`, transformOrigin: "top center" }}>
+                <div ref={pageRef} className="resume-paper absolute top-3 shadow-xl border border-slate-200 bg-white" style={{ width: 794, left: "50%", marginLeft: -397, transform: `scale(${scale})`, transformOrigin: "top center" }}>
                   <TemplateRenderer
                     templateId={draft.template}
                     data={{

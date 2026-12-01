@@ -217,7 +217,7 @@ export default function CoverLetterStudio() {
   };
 
   return (
-    <div className="min-h-screen w-full bg-slate-50 text-slate-800">
+    <div className="workspace-themed min-h-screen w-full bg-slate-50 text-slate-800">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-4 px-8 py-4 bg-white border-b border-slate-200">
         <select
@@ -280,7 +280,7 @@ export default function CoverLetterStudio() {
               {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Copied" : "Copy"}
             </button>
           </div>
-          <div ref={paperRef} className="bg-white px-10 py-12 min-h-[720px] text-[13px] leading-7 text-slate-800 whitespace-pre-wrap">
+          <div ref={paperRef} className="resume-paper bg-white px-10 py-12 min-h-[720px] text-[13px] leading-7 text-slate-800 whitespace-pre-wrap">
             {letter || (
               <div className="h-full flex flex-col items-center justify-center text-center text-slate-400 gap-3">
                 <FileText size={40} />

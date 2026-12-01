@@ -297,7 +297,7 @@ export default function JobBoard() {
   );
 
   return (
-    <div className="min-h-screen w-full bg-slate-50 text-slate-800">
+    <div className="workspace-themed min-h-screen w-full bg-slate-50 text-slate-800">
       {/* Header */}
       <div className="border-b border-slate-200 bg-white">
         <div className="px-6 pt-8 pb-0 md:px-10">
