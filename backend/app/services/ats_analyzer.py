@@ -2,6 +2,7 @@
 ATS Analyzer - Enhanced skill gap analysis and ATS scoring
 """
 from typing import List, Dict, Any
+from urllib.parse import quote
 import json
 import re
 
@@ -57,13 +58,14 @@ class ATSAnalyzer:
                     "gap_percentage": 100 - pct,
                     "match_percentage": pct
                 }
+            missing = rule_based["missing_skills"]
             return {
                 "overall_match_percentage": rule_based["score"],
                 "matched_keywords": rule_based["matched_skills"],
-                "missing_keywords": rule_based["missing_skills"],
+                "missing_keywords": missing,
                 "category_gaps": category_gaps,
-                "priority_skills": rule_based["missing_skills"][:3],
-                "learning_path": {"resources": {}, "total_hours": 0, "estimated_weeks": 0, "recommendation": ""}
+                "priority_skills": missing[:5],
+                "learning_path": ATSAnalyzer.generate_learning_path(missing[:5])
             }
             
         experience_info = ""
@@ -140,6 +142,19 @@ Return ONLY valid JSON. Do not write any markdown blocks (like ```json) or extra
         try:
             result = await _call_ai(prompt, expect_json=True)
             if isinstance(result, dict) and "overall_match_percentage" in result:
+                # The model sometimes omits the learning path or returns an
+                # empty one. Backfill it from the deterministic catalog so the
+                # "what to learn next" panel is never blank.
+                learning = result.get("learning_path") or {}
+                if not learning.get("resources"):
+                    priorities = (
+                        result.get("priority_skills")
+                        or result.get("missing_keywords")
+                        or []
+                    )
+                    result["learning_path"] = ATSAnalyzer.generate_learning_path(
+                        priorities[:5]
+                    )
                 return result
         except Exception as e:
             print(f"[AI ATS ANALYZER ERROR] Dynamic analysis failed: {e}")
@@ -155,13 +170,14 @@ Return ONLY valid JSON. Do not write any markdown blocks (like ```json) or extra
                 "gap_percentage": 100 - pct,
                 "match_percentage": pct
             }
+        missing = rule_based["missing_skills"]
         return {
             "overall_match_percentage": rule_based["score"],
             "matched_keywords": rule_based["matched_skills"],
-            "missing_keywords": rule_based["missing_skills"],
+            "missing_keywords": missing,
             "category_gaps": category_gaps,
-            "priority_skills": rule_based["missing_skills"][:3],
-            "learning_path": {"resources": {}, "total_hours": 0, "estimated_weeks": 0, "recommendation": ""}
+            "priority_skills": missing[:5],
+            "learning_path": ATSAnalyzer.generate_learning_path(missing[:5])
         }
 
     @staticmethod
@@ -358,35 +374,109 @@ Return ONLY valid JSON. Do not write any markdown blocks (like ```json) or extra
     @staticmethod
     def generate_learning_path(missing_skills: List[str]) -> Dict[str, Any]:
         """
-        Generate learning resources and timeline for missing skills
+        Build a concrete, prioritized learning plan for the missing skills.
+
+        Every skill gets a resource: a curated course where we know a good one,
+        otherwise a search link on Coursera. That keeps the plan useful for any
+        industry instead of only the handful of tech skills we hardcoded before.
         """
-        resources = {}
-        
         skill_resources = {
-            "react": {"platform": "freeCodeCamp", "hours": 15, "url": "https://www.freecodecamp.org/learn/front-end-development-libraries/react/"},
+            # Languages
             "python": {"platform": "Codecademy", "hours": 10, "url": "https://www.codecademy.com/learn/learn-python-3"},
-            "docker": {"platform": "DigitalOcean", "hours": 8, "url": "https://www.digitalocean.com/community/tutorials/how-to-install-and-use-docker-on-ubuntu-20-04"},
+            "java": {"platform": "Codecademy", "hours": 12, "url": "https://www.codecademy.com/learn/learn-java"},
+            "javascript": {"platform": "freeCodeCamp", "hours": 12, "url": "https://www.freecodecamp.org/learn/javascript-algorithms-and-data-structures/"},
+            "typescript": {"platform": "TypeScript Docs", "hours": 8, "url": "https://www.typescriptlang.org/docs/handbook/intro.html"},
+            "golang": {"platform": "Go Tour", "hours": 10, "url": "https://go.dev/tour/"},
+            "rust": {"platform": "Rust Book", "hours": 14, "url": "https://doc.rust-lang.org/book/"},
+            "sql": {"platform": "SQLBolt", "hours": 6, "url": "https://sqlbolt.com/"},
+            # Frontend
+            "react": {"platform": "freeCodeCamp", "hours": 15, "url": "https://www.freecodecamp.org/learn/front-end-development-libraries/react/"},
+            "next.js": {"platform": "Next.js Learn", "hours": 10, "url": "https://nextjs.org/learn"},
+            "html": {"platform": "freeCodeCamp", "hours": 6, "url": "https://www.freecodecamp.org/learn/responsive-web-design/"},
+            "css": {"platform": "freeCodeCamp", "hours": 8, "url": "https://www.freecodecamp.org/learn/responsive-web-design/"},
+            "tailwind": {"platform": "Tailwind Docs", "hours": 5, "url": "https://tailwindcss.com/docs"},
+            "figma": {"platform": "Figma Learn", "hours": 8, "url": "https://help.figma.com/hc/en-us/categories/360002051613-Getting-started"},
+            # Backend / data
             "fastapi": {"platform": "FastAPI Docs", "hours": 12, "url": "https://fastapi.tiangolo.com/"},
-            "mongodb": {"platform": "MongoDB University", "hours": 6, "url": "https://university.mongodb.com/"},
+            "django": {"platform": "Django Tutorial", "hours": 14, "url": "https://docs.djangoproject.com/en/stable/intro/tutorial01/"},
+            "flask": {"platform": "Flask Docs", "hours": 8, "url": "https://flask.palletsprojects.com/"},
+            "node.js": {"platform": "Node.js Learn", "hours": 10, "url": "https://nodejs.org/en/learn"},
+            "graphql": {"platform": "GraphQL Learn", "hours": 8, "url": "https://graphql.org/learn/"},
             "postgresql": {"platform": "PostgreSQL Docs", "hours": 8, "url": "https://www.postgresql.org/docs/"},
-            "kubernetes": {"platform": "Linux Foundation", "hours": 20, "url": "https://www.linux.com/training/"},
+            "mysql": {"platform": "MySQL Tutorial", "hours": 6, "url": "https://dev.mysql.com/doc/refman/8.0/en/tutorial.html"},
+            "mongodb": {"platform": "MongoDB University", "hours": 6, "url": "https://university.mongodb.com/"},
+            "redis": {"platform": "Redis University", "hours": 6, "url": "https://university.redis.com/"},
+            # Cloud / DevOps
+            "docker": {"platform": "Docker Docs", "hours": 8, "url": "https://docs.docker.com/get-started/"},
+            "kubernetes": {"platform": "Kubernetes Tutorials", "hours": 20, "url": "https://kubernetes.io/docs/tutorials/"},
+            "aws": {"platform": "AWS Skill Builder", "hours": 16, "url": "https://skillbuilder.aws/"},
+            "azure": {"platform": "Microsoft Learn", "hours": 14, "url": "https://learn.microsoft.com/en-us/training/azure/"},
+            "gcp": {"platform": "Google Cloud Training", "hours": 14, "url": "https://cloud.google.com/training"},
+            "terraform": {"platform": "HashiCorp Learn", "hours": 10, "url": "https://developer.hashicorp.com/terraform/tutorials"},
+            "ci/cd": {"platform": "GitHub Actions Docs", "hours": 6, "url": "https://docs.github.com/en/actions"},
+            "linux": {"platform": "Linux Journey", "hours": 10, "url": "https://linuxjourney.com/"},
+            "git": {"platform": "Git Docs", "hours": 5, "url": "https://git-scm.com/book/en/v2"},
+            # Data / AI
+            "machine learning": {"platform": "Coursera", "hours": 24, "url": "https://www.coursera.org/learn/machine-learning"},
+            "deep learning": {"platform": "DeepLearning.AI", "hours": 24, "url": "https://www.coursera.org/specializations/deep-learning"},
+            "pytorch": {"platform": "PyTorch Tutorials", "hours": 12, "url": "https://pytorch.org/tutorials/"},
+            "tensorflow": {"platform": "TensorFlow Learn", "hours": 12, "url": "https://www.tensorflow.org/learn"},
+            "pandas": {"platform": "Pandas Docs", "hours": 8, "url": "https://pandas.pydata.org/docs/user_guide/10min.html"},
+            "numpy": {"platform": "NumPy Learn", "hours": 6, "url": "https://numpy.org/learn/"},
+            "data analysis": {"platform": "Google Data Analytics", "hours": 20, "url": "https://www.coursera.org/professional-certificates/google-data-analytics"},
+            "power bi": {"platform": "Microsoft Learn", "hours": 10, "url": "https://learn.microsoft.com/en-us/training/powerplatform/power-bi/"},
+            "tableau": {"platform": "Tableau Training", "hours": 10, "url": "https://www.tableau.com/learn/training"},
+            "excel": {"platform": "Excel Easy", "hours": 8, "url": "https://www.excel-easy.com/"},
+            # Business / product / marketing / finance
+            "product management": {"platform": "Coursera", "hours": 16, "url": "https://www.coursera.org/learn/uva-darden-digital-product-management"},
+            "project management": {"platform": "Google Project Management", "hours": 18, "url": "https://www.coursera.org/professional-certificates/google-project-management"},
+            "agile": {"platform": "Atlassian Agile Coach", "hours": 8, "url": "https://www.atlassian.com/agile"},
+            "scrum": {"platform": "Scrum.org", "hours": 8, "url": "https://www.scrum.org/resources/what-is-scrum"},
+            "seo": {"platform": "Google SEO Guide", "hours": 8, "url": "https://developers.google.com/search/docs/fundamentals/seo-starter-guide"},
+            "digital marketing": {"platform": "Google Digital Garage", "hours": 12, "url": "https://learndigital.withgoogle.com/digitalgarage"},
+            "content marketing": {"platform": "HubSpot Academy", "hours": 10, "url": "https://academy.hubspot.com/courses/content-marketing"},
+            "salesforce": {"platform": "Trailhead", "hours": 12, "url": "https://trailhead.salesforce.com/"},
+            "accounting": {"platform": "Coursera", "hours": 16, "url": "https://www.coursera.org/learn/accounting-finance"},
+            "financial modeling": {"platform": "CFI", "hours": 18, "url": "https://corporatefinanceinstitute.com/collections/financial-modeling-valuation/"},
+            # Soft skills
+            "communication": {"platform": "Coursera", "hours": 8, "url": "https://www.coursera.org/learn/communication-skills"},
+            "leadership": {"platform": "Coursera", "hours": 10, "url": "https://www.coursera.org/learn/leadership-skills"},
+            "public speaking": {"platform": "Toastmasters", "hours": 8, "url": "https://www.toastmasters.org/resources/public-speaking-tips"},
+            "negotiation": {"platform": "Coursera", "hours": 8, "url": "https://www.coursera.org/learn/negotiation"},
         }
-        
+
+        resources = {}
         total_hours = 0
-        for skill in missing_skills[:5]:  # Top 5 missing skills
-            skill_lower = skill.lower()
-            if skill_lower in skill_resources:
-                resources[skill] = skill_resources[skill_lower]
-                total_hours += skill_resources[skill_lower]["hours"]
-        
-        # Estimate weeks (assuming 10 hours/week learning)
-        estimated_weeks = max(1, total_hours // 10)
-        
+        ordered_skills = [s for s in missing_skills if s and s.strip()][:5]
+        for skill in ordered_skills:
+            key = skill.lower().strip()
+            resource = skill_resources.get(key)
+            if not resource:
+                # Unknown skill: still give a real, clickable way to start.
+                resource = {
+                    "platform": "Coursera search",
+                    "hours": 8,
+                    "url": f"https://www.coursera.org/search?query={quote(skill)}",
+                }
+            resources[skill] = resource
+            total_hours += resource["hours"]
+
+        # Estimate weeks (assuming ~10 hours/week of study).
+        estimated_weeks = max(1, round(total_hours / 10)) if total_hours else 0
+
+        if ordered_skills:
+            recommendation = (
+                f"Learn {', '.join(ordered_skills[:3])} first — about "
+                f"{estimated_weeks} week(s) at 10 hours per week."
+            )
+        else:
+            recommendation = "No priority skills missing for this role — keep your resume current."
+
         return {
             "resources": resources,
             "total_hours": total_hours,
             "estimated_weeks": estimated_weeks,
-            "recommendation": f"You can learn these skills in ~{estimated_weeks} weeks with consistent effort"
+            "recommendation": recommendation,
         }
     
     @staticmethod

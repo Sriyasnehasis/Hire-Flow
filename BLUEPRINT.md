@@ -26,6 +26,7 @@
 | Phase 1b — sticky split-screen preview + per-section "Rewrite with AI" (`POST /resumes/{id}/section/ai-rewrite`) | ✅ Done |
 | Phase 2 — Redis-backed interview sessions with in-memory fallback, optional industry input, named delivery metrics | ✅ Done |
 | Phase 3 — Redis-cached job sync (1h TTL), JD-paste skill analysis for any industry, honest empty state | ✅ Done |
+| Phase 3+ — Skill Gap module: universal learning path (every skill gets a real course), resume-synced progress tracking, dark workspace theme, mojibake fix | ✅ Done |
 | Phase 4 — B2B layer: organizations/cohorts/members, branded templates, credential verification, cohort analytics, `/institution` console | ✅ Done |
 | Phase 5 — Functional Settings (password, preferences, delete), Billing/usage API + UI (Stripe checkout deferred until keys provided) | ✅ Done |
 | All 6 phases implemented | ✅ Done |

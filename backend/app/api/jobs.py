@@ -566,46 +566,53 @@ async def get_my_recommendations(
     elif user.profession:
         search_keyword = user.profession
         
-    # 2. Sync live jobs from aggregator dynamically
-    try:
-        from app.services.job_aggregator import fetch_aggregated_jobs
-        live_jobs = await fetch_aggregated_jobs(keyword=search_keyword, location="India")
-        
-        # Save live jobs in DB
-        for item in live_jobs:
-            title = (item.get("title") or "").strip()
-            company = (item.get("company") or "Unknown Company").strip()
-            location = (item.get("location") or "Remote").strip()
-
-            if not title:
-                continue
-
-            exists = db.query(JobListing).filter(
-                JobListing.title == title,
-                JobListing.company == company,
-                JobListing.location == location,
-            ).first()
-            
-            if not exists:
-                db.add(
-                    JobListing(
-                        title=title,
-                        company=company,
-                        location=location,
-                        description=item.get("description") or "",
-                        is_scraped=True,
-                        source=item.get("source") or "aggregator",
-                        job_url=item.get("redirect_url") or item.get("url"),
-                        created_at=datetime.datetime.utcnow(),
-                    )
-                )
-        db.commit()
-    except Exception as e:
-        print(f"[RECOMMENDATIONS SYNC ERROR] Failed to fetch live jobs: {e}")
-        # Continue with whatever we have in the DB if sync fails
-        
-    # 3. Pull latest 30 jobs matching the keyword or general listings
+    # 2. Only hit the external aggregators when the local pool is thin. Repeat
+    #    visits should read the DB instead of waiting on seven third-party APIs.
     keyword_like = f"%{search_keyword}%"
+    existing_count = db.query(JobListing).filter(
+        (JobListing.title.ilike(keyword_like)) |
+        (JobListing.description.ilike(keyword_like))
+    ).count()
+
+    if existing_count < 5:
+        try:
+            from app.services.job_aggregator import fetch_aggregated_jobs
+            live_jobs = await fetch_aggregated_jobs(keyword=search_keyword, location="India")
+
+            # Save live jobs in DB
+            for item in live_jobs:
+                title = (item.get("title") or "").strip()
+                company = (item.get("company") or "Unknown Company").strip()
+                location = (item.get("location") or "Remote").strip()
+
+                if not title:
+                    continue
+
+                exists = db.query(JobListing).filter(
+                    JobListing.title == title,
+                    JobListing.company == company,
+                    JobListing.location == location,
+                ).first()
+
+                if not exists:
+                    db.add(
+                        JobListing(
+                            title=title,
+                            company=company,
+                            location=location,
+                            description=item.get("description") or "",
+                            is_scraped=True,
+                            source=item.get("source") or "aggregator",
+                            job_url=item.get("redirect_url") or item.get("url"),
+                            created_at=datetime.datetime.utcnow(),
+                        )
+                    )
+            db.commit()
+        except Exception as e:
+            print(f"[RECOMMENDATIONS SYNC ERROR] Failed to fetch live jobs: {e}")
+            # Continue with whatever we have in the DB if sync fails
+
+    # 3. Pull latest 30 jobs matching the keyword or general listings
     jobs = db.query(JobListing).filter(
         (JobListing.title.ilike(keyword_like)) |
         (JobListing.description.ilike(keyword_like))

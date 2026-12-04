@@ -371,6 +371,7 @@ async def get_resume(
         "ats_score": resume.ats_score,
         "template": resume.template_id,
         "version": resume.version_number,
+        "raw_text": resume.raw_text or "",
         "raw_text_preview": resume.raw_text[:500] if resume.raw_text else None
     }
 
