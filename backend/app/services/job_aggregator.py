@@ -211,23 +211,21 @@ async def fetch_aggregated_jobs(keyword: str = "Developer", location: str = "Ind
     try:
         adzuna_data = await fetch_india_jobs(keyword=keyword, location=location)
         results = adzuna_data.get("results", [])
-        
-        is_mock = len(results) == 1 and results[0].get("company", {}).get("display_name") == "Tech Corp"
-        if not is_mock:
-            for item in results:
-                company = item.get("company")
-                company_name = company.get("display_name") if isinstance(company, dict) else company
-                loc = item.get("location")
-                loc_name = loc.get("display_name") if isinstance(loc, dict) else loc
-                
-                adzuna_jobs.append({
-                    "title": item.get("title"),
-                    "company": company_name or "Unknown Company",
-                    "location": loc_name or "India",
-                    "description": item.get("description") or "",
-                    "redirect_url": item.get("redirect_url") or item.get("url"),
-                    "source": "Adzuna"
-                })
+
+        for item in results:
+            company = item.get("company")
+            company_name = company.get("display_name") if isinstance(company, dict) else company
+            loc = item.get("location")
+            loc_name = loc.get("display_name") if isinstance(loc, dict) else loc
+
+            adzuna_jobs.append({
+                "title": item.get("title"),
+                "company": company_name or "Unknown Company",
+                "location": loc_name or "India",
+                "description": item.get("description") or "",
+                "redirect_url": item.get("redirect_url") or item.get("url"),
+                "source": "Adzuna"
+            })
     except Exception as e:
         logger.error(f"Adzuna search error in aggregator: {e}")
 

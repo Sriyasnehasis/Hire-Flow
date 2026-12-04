@@ -8,7 +8,6 @@ from app.models.user import User
 from app.models.application import JobApplication, ApplicationStatus
 from app.services.ai_service import get_ats_score, _rule_based_ats
 from app.services.ats_analyzer import ats_analyzer
-from app.services.adzuna import fetch_india_jobs
 from pydantic import BaseModel
 from typing import Optional, List
 import datetime

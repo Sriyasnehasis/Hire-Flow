@@ -31,22 +31,11 @@ async def fetch_india_jobs(keyword: str = "Developer", location: str = "India"):
     app_key = os.getenv("ADZUNA_API_KEY") or os.getenv("ADZUNA_APP_KEY")
     
     if not app_id or not app_key or app_id == "your-adzuna-app-id":
-        # Fallback for demo purposes if keys are missing
-        fallback_data = {
-            "results": [
-                {
-                    "title": "Software Engineer (AI)",
-                    "company": {"display_name": "Tech Corp"},
-                    "location": {"display_name": "Bangalore"},
-                    "description": "Looking for a React and Python developer.",
-                    "redirect_url": "https://example.com"
-                }
-            ],
-            "count": 1
-        }
-        # Cache fallback briefly
-        redis_client.set(cache_key, json.dumps(fallback_data), ex=300)
-        return fallback_data
+        # Adzuna is optional: the aggregator also pulls from keyless sources
+        # (RemoteOK, Arbeitnow, Remotive, The Muse). Return nothing rather than
+        # fabricating a listing that would appear as a real job to the user.
+        logger.info("Adzuna credentials not configured; skipping Adzuna source")
+        return {"results": [], "count": 0}
     
     # Adzuna India endpoint
     url = f"https://api.adzuna.com/v1/api/jobs/in/search/1"
