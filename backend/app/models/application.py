@@ -35,6 +35,10 @@ class JobApplication(Base):
     # Interview tracking
     interview_scheduled = Column(DateTime, nullable=True)
     interview_notes = Column(Text, nullable=True)
+
+    # Follow-up reminders and an append-only status timeline (JSON list).
+    follow_up_at = Column(DateTime, nullable=True)
+    status_history = Column(Text, nullable=True)
     
     # Relationships
     user = relationship("User", back_populates="applications")

@@ -1,27 +1,36 @@
 "use client";
-import { API_ORIGIN } from "@/lib/api";
 
-import React, { useState, useEffect } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import DashboardLayout from "@/components/DashboardLayout";
 import { useAuth } from "@/hooks/useAuth";
+import { apiFetch, apiGetJson } from "@/lib/api";
 import { motion, AnimatePresence } from "framer-motion";
 import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
   Briefcase,
   Calendar,
+  CalendarClock,
   CheckCircle2,
-  XCircle,
-  Clock,
-  ArrowRight,
-  ArrowLeft,
-  Plus,
-  Loader2,
-  Sparkles,
-  MapPin,
-  Trash2,
+  ExternalLink,
   FileText,
-  AlertCircle,
-  TrendingUp
+  Loader2,
+  MapPin,
+  RefreshCw,
+  Send,
+  Sparkles,
+  Trash2,
+  Trophy,
+  X,
 } from "lucide-react";
+
+interface TimelineEntry {
+  status: string;
+  at: string;
+  note?: string;
+}
 
 interface Application {
   id: number;
@@ -29,248 +38,581 @@ interface Application {
   job_title: string;
   company: string;
   location: string;
+  job_url?: string | null;
+  source?: string | null;
   status: string;
-  ai_match_score: number;
+  ai_match_score: number | null;
   applied_at: string | null;
   last_updated: string | null;
   interview_scheduled: string | null;
+  follow_up_at: string | null;
   notes: string | null;
+  status_history?: TimelineEntry[];
 }
 
-const COLUMNS = [
-  { id: "pending", label: "Wishlist", color: "border-t-slate-400 bg-slate-500/5", textColor: "text-slate-400" },
-  { id: "applied", label: "Applied", color: "border-t-indigo-400 bg-indigo-500/5", textColor: "text-indigo-400" },
-  { id: "interview", label: "Interviewing", color: "border-t-amber-400 bg-amber-500/5", textColor: "text-amber-400" },
-  { id: "accepted", label: "Offers", color: "border-t-emerald-400 bg-emerald-500/5", textColor: "text-emerald-400" },
+const STAGES = [
+  {
+    id: "pending",
+    label: "Wishlist",
+    dot: "bg-slate-400",
+    border: "border-t-slate-400",
+    badge: "text-slate-300 bg-slate-500/10",
+  },
+  {
+    id: "applied",
+    label: "Applied",
+    dot: "bg-indigo-400",
+    border: "border-t-indigo-400",
+    badge: "text-indigo-300 bg-indigo-500/10",
+  },
+  {
+    id: "interview",
+    label: "Interviewing",
+    dot: "bg-amber-400",
+    border: "border-t-amber-400",
+    badge: "text-amber-300 bg-amber-500/10",
+  },
+  {
+    id: "accepted",
+    label: "Offer",
+    dot: "bg-emerald-400",
+    border: "border-t-emerald-400",
+    badge: "text-emerald-300 bg-emerald-500/10",
+  },
+  {
+    id: "closed",
+    label: "Closed",
+    dot: "bg-rose-400",
+    border: "border-t-rose-400",
+    badge: "text-rose-300 bg-rose-500/10",
+  },
 ];
+
+const FLOW = ["pending", "applied", "interview", "accepted"];
+
+const STATUS_LABEL: Record<string, string> = {
+  pending: "Wishlist",
+  applied: "Applied",
+  interview: "Interviewing",
+  accepted: "Offer",
+  rejected: "Rejected",
+  withdrawn: "Withdrawn",
+};
+
+const STATUS_OPTIONS = [
+  "pending",
+  "applied",
+  "interview",
+  "accepted",
+  "rejected",
+  "withdrawn",
+];
+
+function pad(value: number) {
+  return String(value).padStart(2, "0");
+}
+
+function toLocalInput(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
+    date.getDate(),
+  )}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function toIso(local: string): string | null {
+  return local ? new Date(local).toISOString() : null;
+}
+
+function formatDate(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString();
+}
+
+function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime())
+    ? ""
+    : date.toLocaleString(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      });
+}
+
+function isClosed(status: string) {
+  return status === "rejected" || status === "withdrawn";
+}
+
+function followUpState(app: Application): {
+  label: string;
+  className: string;
+} | null {
+  if (!app.follow_up_at || isClosed(app.status)) return null;
+  const due = new Date(app.follow_up_at);
+  if (Number.isNaN(due.getTime())) return null;
+  const endOfToday = new Date();
+  endOfToday.setHours(23, 59, 59, 999);
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+
+  if (due < startOfToday) {
+    return {
+      label: `Follow-up overdue · ${formatDate(app.follow_up_at)}`,
+      className: "border-red-500/30 bg-red-500/10 text-red-300",
+    };
+  }
+  if (due <= endOfToday) {
+    return {
+      label: "Follow up today",
+      className: "border-amber-500/30 bg-amber-500/10 text-amber-300",
+    };
+  }
+  return {
+    label: `Follow up ${formatDate(app.follow_up_at)}`,
+    className: "border-border bg-bg-raised text-text-muted",
+  };
+}
+
+function timelineFor(app: Application): TimelineEntry[] {
+  if (app.status_history?.length) return app.status_history;
+  const entries: TimelineEntry[] = [];
+  if (app.applied_at) entries.push({ status: "applied", at: app.applied_at });
+  if (app.status !== "applied" && app.last_updated) {
+    entries.push({ status: app.status, at: app.last_updated });
+  }
+  return entries;
+}
 
 export default function TrackerPage() {
   const { token } = useAuth() as any;
   const [applications, setApplications] = useState<Application[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [selectedApp, setSelectedApp] = useState<Application | null>(null);
-  const [modalLoading, setModalLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [formStatus, setFormStatus] = useState("applied");
   const [interviewDate, setInterviewDate] = useState("");
+  const [followUpDate, setFollowUpDate] = useState("");
   const [appNotes, setAppNotes] = useState("");
 
-  const rawApiUrl = API_ORIGIN;
-  const apiBase = rawApiUrl.endsWith("/api/v1") ? rawApiUrl : `${rawApiUrl}/api/v1`;
-
-  const fetchApplications = async () => {
+  const fetchApplications = useCallback(async () => {
     if (!token) return;
+    setLoading(true);
+    setError(null);
     try {
-      const res = await fetch(`${apiBase}/applications`, {
-        headers: { Authorization: `Bearer ${token}` }
+      const data = await apiGetJson<Application[]>("/applications", {
+        timeoutMs: 45000,
       });
-      if (res.ok) {
-        const data = await res.json();
-        setApplications(data || []);
-      }
+      setApplications(Array.isArray(data) ? data : []);
     } catch (err) {
-      console.error("Failed to load applications:", err);
+      setError(
+        err instanceof Error ? err.message : "Could not load your pipeline.",
+      );
     } finally {
       setLoading(false);
     }
-  };
+  }, [token]);
 
   useEffect(() => {
     fetchApplications();
-  }, [token]);
+  }, [fetchApplications]);
 
-  const updateStatus = async (appId: number, nextStatus: string) => {
-    try {
-      const res = await fetch(`${apiBase}/applications/${appId}/status`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({ status: nextStatus })
-      });
-      if (res.ok) {
-        setApplications((prev) =>
-          prev.map((app) => (app.id === appId ? { ...app, status: nextStatus, last_updated: new Date().toISOString() } : app))
-        );
-      }
-    } catch (err) {
-      console.error("Failed to update status:", err);
-    }
-  };
-
-  const handleOpenDetails = (app: Application) => {
+  const openDetails = (app: Application) => {
     setSelectedApp(app);
+    setFormStatus(app.status);
+    setInterviewDate(toLocalInput(app.interview_scheduled));
+    setFollowUpDate(toLocalInput(app.follow_up_at));
     setAppNotes(app.notes || "");
-    setInterviewDate(app.interview_scheduled ? app.interview_scheduled.slice(0, 16) : "");
+    setNotice(null);
   };
 
-  const handleSaveDetails = async () => {
-    if (!selectedApp) return;
-    setModalLoading(true);
-    try {
-      const res = await fetch(`${apiBase}/applications/${selectedApp.id}/status`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          status: selectedApp.status,
-          notes: appNotes,
-          interview_scheduled: interviewDate ? new Date(interviewDate).toISOString() : null
-        })
-      });
-      if (res.ok) {
-        const updated = await res.json();
-        setApplications((prev) =>
-          prev.map((app) =>
-            app.id === selectedApp.id
-              ? {
-                  ...app,
-                  notes: updated.notes,
-                  interview_scheduled: updated.interview_scheduled,
-                  last_updated: updated.last_updated
-                }
-              : app
-          )
-        );
-        setSelectedApp(null);
-      }
-    } catch (err) {
-      console.error("Failed to save application details:", err);
-    } finally {
-      setModalLoading(false);
+  const applyUpdate = (updated: any) => {
+    if (!updated?.id) return;
+    setApplications((prev) =>
+      prev.map((app) => {
+        if (app.id !== updated.id) return app;
+        return {
+          ...app,
+          status: updated.status ?? app.status,
+          notes: "notes" in updated ? updated.notes : app.notes,
+          interview_scheduled:
+            "interview_scheduled" in updated
+              ? updated.interview_scheduled
+              : app.interview_scheduled,
+          follow_up_at:
+            "follow_up_at" in updated ? updated.follow_up_at : app.follow_up_at,
+          status_history:
+            "status_history" in updated
+              ? updated.status_history
+              : app.status_history,
+          last_updated: updated.last_updated ?? app.last_updated,
+        };
+      }),
+    );
+  };
+
+  const patchApplication = async (
+    appId: number,
+    payload: Record<string, unknown>,
+  ) => {
+    const res = await apiFetch(`/applications/${appId}/status`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+      timeoutMs: 45000,
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.detail || "Could not update this application.");
     }
+    return res.json();
   };
 
-  const handleDeleteApplication = async (appId: number) => {
-    if (!confirm("Are you sure you want to remove this job tracker entry?")) return;
+  const quickMove = async (app: Application, nextStatus: string) => {
+    setNotice(null);
     try {
-      await updateStatus(appId, "withdrawn");
-      setSelectedApp(null);
+      const updated = await patchApplication(app.id, { status: nextStatus });
+      applyUpdate(updated);
     } catch (err) {
-      console.error("Failed to remove application:", err);
+      setNotice(
+        err instanceof Error ? err.message : "Could not move this card.",
+      );
     }
   };
 
   const moveCard = (app: Application, direction: "left" | "right") => {
-    const currentIndex = COLUMNS.findIndex((c) => c.id === app.status);
-    if (currentIndex === -1) return;
-    const nextIndex = direction === "right" ? currentIndex + 1 : currentIndex - 1;
-    if (nextIndex >= 0 && nextIndex < COLUMNS.length) {
-      updateStatus(app.id, COLUMNS[nextIndex].id);
+    const index = FLOW.indexOf(app.status);
+    if (index === -1) return;
+    const next = direction === "right" ? FLOW[index + 1] : FLOW[index - 1];
+    if (next) quickMove(app, next);
+  };
+
+  const saveDetails = async () => {
+    if (!selectedApp) return;
+    setSaving(true);
+    setNotice(null);
+    try {
+      const updated = await patchApplication(selectedApp.id, {
+        status: formStatus,
+        // Send explicitly so an empty value clears the field.
+        interview_scheduled: toIso(interviewDate),
+        follow_up_at: toIso(followUpDate),
+        notes: appNotes.trim() ? appNotes : null,
+      });
+      applyUpdate(updated);
+      setSelectedApp(null);
+    } catch (err) {
+      setNotice(
+        err instanceof Error ? err.message : "Could not save your changes.",
+      );
+    } finally {
+      setSaving(false);
     }
   };
 
+  const withdraw = async () => {
+    if (!selectedApp) return;
+    if (!confirm("Remove this job from your active pipeline?")) return;
+    setSaving(true);
+    setNotice(null);
+    try {
+      const updated = await patchApplication(selectedApp.id, {
+        status: "withdrawn",
+      });
+      applyUpdate(updated);
+      setSelectedApp(null);
+    } catch (err) {
+      setNotice(
+        err instanceof Error ? err.message : "Could not remove this entry.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const summary = useMemo(() => {
+    const active = applications.filter((app) =>
+      ["pending", "applied", "interview"].includes(app.status),
+    ).length;
+    const interviews = applications.filter(
+      (app) => app.status === "interview" || Boolean(app.interview_scheduled),
+    ).length;
+    const offers = applications.filter((app) => app.status === "accepted").length;
+    const submitted = applications.filter((app) =>
+      ["applied", "interview", "accepted", "rejected", "withdrawn"].includes(
+        app.status,
+      ),
+    ).length;
+    const responded = applications.filter((app) =>
+      ["interview", "accepted", "rejected"].includes(app.status),
+    ).length;
+    const responseRate = submitted
+      ? Math.round((responded / submitted) * 100)
+      : 0;
+    const endOfToday = new Date();
+    endOfToday.setHours(23, 59, 59, 999);
+    const dueFollowUps = applications.filter(
+      (app) =>
+        app.follow_up_at &&
+        new Date(app.follow_up_at) <= endOfToday &&
+        !isClosed(app.status) &&
+        app.status !== "accepted",
+    ).length;
+
+    return {
+      total: applications.length,
+      active,
+      interviews,
+      offers,
+      responseRate,
+      dueFollowUps,
+    };
+  }, [applications]);
+
+  const appsForStage = (stageId: string) =>
+    stageId === "closed"
+      ? applications.filter((app) => isClosed(app.status))
+      : applications.filter((app) => app.status === stageId);
+
   return (
     <DashboardLayout title="Tracker">
-      <div className="space-y-8 h-full flex flex-col">
+      <div className="flex h-full flex-col space-y-6">
         {/* Header */}
-        <div className="pb-6 border-b border-border flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+        <div className="flex flex-col justify-between gap-4 border-b border-border pb-6 md:flex-row md:items-end">
           <div>
-            <h1 className="text-3xl font-extrabold text-text mb-1">Application Tracker</h1>
-            <p className="text-text-muted text-sm font-medium">
-              Manage your job search pipeline. Click arrows to shift statuses, and edit logs.
+            <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-accent-soft px-3 py-1 text-[10px] font-black uppercase tracking-widest text-accent">
+              <Sparkles size={12} /> Application pipeline
+            </div>
+            <h1 className="text-4xl font-display font-black text-text">
+              Application Tracker
+            </h1>
+            <p className="mt-2 max-w-2xl text-sm text-text-muted">
+              Move each role through your pipeline, log notes, and never miss a
+              follow-up or interview.
             </p>
           </div>
-          <div className="flex gap-2 text-[10px] font-black uppercase tracking-widest text-text-muted">
-            <span className="flex items-center gap-1"><Sparkles size={12} className="text-accent" /> AI MATCH POWERED</span>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/jobs"
+              className="inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-[10px] font-black uppercase tracking-widest text-bg-surface transition-transform hover:scale-105"
+            >
+              <Briefcase size={14} /> Find jobs
+            </Link>
+            <button
+              onClick={fetchApplications}
+              disabled={loading}
+              className="inline-flex items-center gap-2 rounded-xl border border-border bg-bg-surface px-4 py-2.5 text-[10px] font-black uppercase tracking-widest text-text-muted transition-colors hover:text-text disabled:opacity-50"
+            >
+              <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+              Refresh
+            </button>
           </div>
         </div>
 
-        {loading ? (
-          <div className="flex-grow flex flex-col items-center justify-center gap-4 py-20 text-text-muted">
+        {/* Summary */}
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+          {[
+            { label: "Tracked", value: summary.total, icon: Briefcase },
+            { label: "Active", value: summary.active, icon: Send },
+            { label: "Interviews", value: summary.interviews, icon: CalendarClock },
+            { label: "Offers", value: summary.offers, icon: Trophy },
+            {
+              label: "Response rate",
+              value: `${summary.responseRate}%`,
+              icon: CheckCircle2,
+            },
+          ].map((metric) => (
+            <div
+              key={metric.label}
+              className="rounded-2xl border border-border bg-bg-surface p-4"
+            >
+              <div className="flex items-center justify-between">
+                <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">
+                  {metric.label}
+                </p>
+                <metric.icon size={13} className="text-accent" />
+              </div>
+              <p className="mt-2 text-2xl font-display font-black text-text">
+                {metric.value}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        {summary.dueFollowUps > 0 && (
+          <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs font-semibold text-amber-300">
+            <CalendarClock size={14} />
+            {summary.dueFollowUps} follow-up
+            {summary.dueFollowUps === 1 ? "" : "s"} due today or overdue.
+          </div>
+        )}
+
+        {notice && (
+          <div className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs font-semibold text-red-300">
+            <AlertCircle size={14} /> {notice}
+          </div>
+        )}
+
+        {/* Board */}
+        {loading && applications.length === 0 ? (
+          <div className="flex flex-grow flex-col items-center justify-center gap-4 py-20 text-text-muted">
             <Loader2 size={36} className="animate-spin text-accent" />
-            <p className="text-xs font-black uppercase tracking-widest">Loading Pipeline...</p>
+            <p className="text-xs font-black uppercase tracking-widest">
+              Loading pipeline…
+            </p>
+          </div>
+        ) : error ? (
+          <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-8 text-center">
+            <AlertCircle className="mx-auto mb-3 text-red-400" size={28} />
+            <p className="text-sm font-bold text-red-300">{error}</p>
+            <button
+              onClick={fetchApplications}
+              className="mt-4 inline-flex items-center gap-2 rounded-xl border border-red-400/40 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-red-200 hover:bg-red-500/10"
+            >
+              <RefreshCw size={12} /> Try again
+            </button>
+          </div>
+        ) : applications.length === 0 ? (
+          <div className="flex flex-grow flex-col items-center justify-center rounded-2xl border border-dashed border-border py-20 text-center">
+            <Briefcase size={32} className="mb-3 text-text-muted" />
+            <p className="text-sm font-bold text-text">Your pipeline is empty.</p>
+            <p className="mt-1 max-w-sm text-xs text-text-muted">
+              Save or apply to a role on the Job Board and it will show up here.
+            </p>
+            <Link
+              href="/jobs"
+              className="mt-4 inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-[10px] font-black uppercase tracking-widest text-bg-surface"
+            >
+              Browse live jobs <ArrowRight size={12} />
+            </Link>
           </div>
         ) : (
-          <div className="flex-grow grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 overflow-x-auto pb-6">
-            {COLUMNS.map((col) => {
-              const colApps = applications.filter((app) => app.status === col.id);
+          <div className="grid flex-grow grid-cols-1 gap-4 overflow-x-auto pb-4 md:grid-cols-2 lg:grid-cols-5">
+            {STAGES.map((stage) => {
+              const stageApps = appsForStage(stage.id);
               return (
                 <div
-                  key={col.id}
-                  className={`rounded-3xl border border-border/60 p-6 flex flex-col h-[70vh] min-w-[250px] transition-all border-t-4 ${col.color}`}
+                  key={stage.id}
+                  className={`flex h-[68vh] min-w-[240px] flex-col rounded-2xl border border-border/60 border-t-4 bg-bg-surface/40 p-4 ${stage.border}`}
                 >
-                  {/* Column Header */}
-                  <div className="flex justify-between items-center mb-6">
-                    <h3 className="text-xs font-black uppercase tracking-widest text-text">
-                      {col.label}
+                  <div className="mb-4 flex items-center justify-between">
+                    <h3 className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-text">
+                      <span className={`h-2 w-2 rounded-full ${stage.dot}`} />
+                      {stage.label}
                     </h3>
-                    <span className={`text-[10px] font-black px-2 py-0.5 rounded-md bg-bg-raised border border-border ${col.textColor}`}>
-                      {colApps.length}
+                    <span
+                      className={`rounded-md border border-border px-2 py-0.5 text-[10px] font-black ${stage.badge}`}
+                    >
+                      {stageApps.length}
                     </span>
                   </div>
 
-                  {/* Column Cards */}
-                  <div className="flex-1 space-y-4 overflow-y-auto pr-1">
-                    {colApps.length === 0 ? (
-                      <div className="h-full flex flex-col items-center justify-center border-2 border-dashed border-border/40 rounded-2xl p-6 text-center text-text-muted/30">
-                        <Briefcase size={24} className="mb-2" />
-                        <p className="text-[9px] font-black uppercase tracking-wider">Empty stage</p>
+                  <div className="flex-1 space-y-3 overflow-y-auto pr-1">
+                    {stageApps.length === 0 ? (
+                      <div className="flex h-full flex-col items-center justify-center rounded-xl border-2 border-dashed border-border/40 p-4 text-center text-text-muted/30">
+                        <Briefcase size={20} className="mb-2" />
+                        <p className="text-[9px] font-black uppercase tracking-wider">
+                          Empty stage
+                        </p>
                       </div>
                     ) : (
-                      colApps.map((app) => (
-                        <motion.div
-                          key={app.id}
-                          layoutId={String(app.id)}
-                          onClick={() => handleOpenDetails(app)}
-                          className="glass-card !p-5 bg-bg-surface hover:border-accent/40 cursor-pointer group transition-all relative overflow-hidden"
-                          whileHover={{ y: -2 }}
-                        >
-                          {/* AI Match Badge */}
-                          {app.ai_match_score > 0 && (
-                            <div className="absolute top-2 right-2 text-[8px] font-black px-1.5 py-0.5 rounded bg-accent-soft text-accent uppercase tracking-tighter">
-                              {Math.round(app.ai_match_score)}% Match
-                            </div>
-                          )}
+                      stageApps.map((app) => {
+                        const followUp = followUpState(app);
+                        const flowIndex = FLOW.indexOf(app.status);
+                        return (
+                          <motion.div
+                            key={app.id}
+                            layoutId={String(app.id)}
+                            onClick={() => openDetails(app)}
+                            className="group relative cursor-pointer overflow-hidden rounded-xl border border-border bg-bg-surface p-4 transition-all hover:border-accent/40"
+                            whileHover={{ y: -2 }}
+                          >
+                            {app.ai_match_score ? (
+                              <span className="absolute right-2 top-2 rounded bg-accent-soft px-1.5 py-0.5 text-[8px] font-black uppercase tracking-tighter text-accent">
+                                {Math.round(app.ai_match_score)}% match
+                              </span>
+                            ) : null}
 
-                          <div className="space-y-3">
-                            <div>
-                              <h4 className="text-xs font-black uppercase tracking-wide text-text leading-tight group-hover:text-accent transition-colors max-w-[80%]">
-                                {app.job_title}
-                              </h4>
-                              <p className="text-[10px] font-bold text-text-muted/80 mt-1">{app.company}</p>
-                            </div>
+                            <h4 className="max-w-[80%] text-xs font-black uppercase leading-tight tracking-wide text-text transition-colors group-hover:text-accent">
+                              {app.job_title}
+                            </h4>
+                            <p className="mt-1 text-[10px] font-bold text-text-muted/80">
+                              {app.company}
+                            </p>
 
-                            <div className="flex items-center gap-1 text-[9px] font-bold text-text-muted/50 uppercase">
+                            <div className="mt-2 flex items-center gap-1 text-[9px] font-bold uppercase text-text-muted/50">
                               <MapPin size={10} />
-                              <span className="truncate max-w-[120px]">{app.location}</span>
+                              <span className="max-w-[140px] truncate">
+                                {app.location}
+                              </span>
                             </div>
 
-                            {/* Scheduled Interview Date */}
+                            {app.applied_at && (
+                              <p className="mt-2 text-[9px] font-semibold text-text-muted/60">
+                                Added {formatDate(app.applied_at)}
+                              </p>
+                            )}
+
                             {app.interview_scheduled && (
-                              <div className="flex items-center gap-1.5 p-2 bg-amber-500/10 border border-amber-500/20 text-amber-500 rounded-xl text-[9px] font-black uppercase tracking-wider">
+                              <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-amber-500/20 bg-amber-500/10 p-1.5 text-[9px] font-black uppercase tracking-wider text-amber-300">
                                 <Calendar size={10} />
-                                <span>{new Date(app.interview_scheduled).toLocaleDateString()}</span>
+                                <span>{formatDateTime(app.interview_scheduled)}</span>
                               </div>
                             )}
 
-                            {/* Move Card Arrows */}
-                            <div className="flex justify-between items-center pt-2 border-t border-border/40 opacity-0 group-hover:opacity-100 transition-opacity">
-                              <button
-                                disabled={col.id === "pending"}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  moveCard(app, "left");
-                                }}
-                                className="p-1.5 rounded-lg bg-bg-raised border border-border text-text-muted/60 hover:text-accent hover:border-accent/40 disabled:opacity-30 disabled:hover:text-text-muted disabled:hover:border-border"
+                            {followUp && (
+                              <div
+                                className={`mt-2 flex items-center gap-1.5 rounded-lg border p-1.5 text-[9px] font-bold ${followUp.className}`}
                               >
-                                <ArrowLeft size={10} />
-                              </button>
-                              <button
-                                disabled={col.id === "accepted"}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  moveCard(app, "right");
-                                }}
-                                className="p-1.5 rounded-lg bg-bg-raised border border-border text-text-muted/60 hover:text-accent hover:border-accent/40 disabled:opacity-30 disabled:hover:text-text-muted disabled:hover:border-border"
-                              >
-                                <ArrowRight size={10} />
-                              </button>
-                            </div>
-                          </div>
-                        </motion.div>
-                      ))
+                                <CalendarClock size={10} />
+                                <span className="truncate">{followUp.label}</span>
+                              </div>
+                            )}
+
+                            {app.notes && (
+                              <p className="mt-2 flex items-center gap-1 text-[9px] text-text-muted/60">
+                                <FileText size={10} /> Notes
+                              </p>
+                            )}
+
+                            {!isClosed(app.status) && (
+                              <div className="mt-3 flex items-center justify-between border-t border-border/40 pt-2 opacity-0 transition-opacity group-hover:opacity-100">
+                                <button
+                                  disabled={flowIndex <= 0}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    moveCard(app, "left");
+                                  }}
+                                  className="rounded-lg border border-border bg-bg-raised p-1.5 text-text-muted/60 hover:border-accent/40 hover:text-accent disabled:opacity-30"
+                                  aria-label="Move to previous stage"
+                                >
+                                  <ArrowLeft size={10} />
+                                </button>
+                                <button
+                                  disabled={
+                                    flowIndex === -1 ||
+                                    flowIndex >= FLOW.length - 1
+                                  }
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    moveCard(app, "right");
+                                  }}
+                                  className="rounded-lg border border-border bg-bg-raised p-1.5 text-text-muted/60 hover:border-accent/40 hover:text-accent disabled:opacity-30"
+                                  aria-label="Move to next stage"
+                                >
+                                  <ArrowRight size={10} />
+                                </button>
+                              </div>
+                            )}
+                          </motion.div>
+                        );
+                      })
                     )}
                   </div>
                 </div>
@@ -279,79 +621,194 @@ export default function TrackerPage() {
           </div>
         )}
 
-        {/* Details Modal */}
+        {/* Details modal */}
         <AnimatePresence>
           {selectedApp && (
-            <div className="fixed inset-0 flex items-center justify-center z-50 p-4 bg-black/60 backdrop-blur-sm">
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
               <motion.div
-                initial={{ opacity: 0, scale: 0.95 }}
+                initial={{ opacity: 0, scale: 0.96 }}
                 animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.95 }}
-                className="w-full max-w-lg bg-bg-surface border border-border rounded-[2rem] p-8 shadow-2xl relative space-y-6"
+                exit={{ opacity: 0, scale: 0.96 }}
+                className="relative max-h-[92vh] w-full max-w-xl space-y-5 overflow-y-auto rounded-2xl border border-border bg-bg-surface p-6 shadow-2xl"
               >
-                <div>
-                  <span className="text-[8px] font-black px-2.5 py-1 bg-accent-soft text-accent rounded-lg uppercase tracking-widest">
-                    {selectedApp.status.toUpperCase()}
+                <button
+                  onClick={() => setSelectedApp(null)}
+                  className="absolute right-4 top-4 rounded-lg p-1.5 text-text-muted hover:bg-bg-raised hover:text-text"
+                  aria-label="Close"
+                >
+                  <X size={16} />
+                </button>
+
+                <div className="pr-8">
+                  <span
+                    className={`inline-flex rounded-lg px-2.5 py-1 text-[8px] font-black uppercase tracking-widest ${
+                      STAGES.find((stage) =>
+                        stage.id === "closed"
+                          ? isClosed(selectedApp.status)
+                          : stage.id === selectedApp.status,
+                      )?.badge || "bg-accent-soft text-accent"
+                    }`}
+                  >
+                    {STATUS_LABEL[selectedApp.status] || selectedApp.status}
                   </span>
-                  <h2 className="text-2xl font-black uppercase tracking-tight text-text mt-4 leading-none">
+                  <h2 className="mt-3 text-2xl font-display font-black leading-tight text-text">
                     {selectedApp.job_title}
                   </h2>
-                  <p className="text-xs font-bold text-text-muted mt-2">{selectedApp.company} Ã¢â‚¬Â¢ {selectedApp.location}</p>
+                  <p className="mt-1 text-xs font-bold text-text-muted">
+                    {selectedApp.company} · {selectedApp.location}
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {selectedApp.job_url && (
+                      <a
+                        href={selectedApp.job_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-[9px] font-black uppercase tracking-widest text-text-muted hover:text-accent"
+                      >
+                        View job <ExternalLink size={10} />
+                      </a>
+                    )}
+                    <Link
+                      href="/interviews"
+                      className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-[9px] font-black uppercase tracking-widest text-text-muted hover:text-accent"
+                    >
+                      Prep interview <ArrowRight size={10} />
+                    </Link>
+                  </div>
                 </div>
 
-                {/* Form Fields */}
+                {notice && (
+                  <div className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs font-semibold text-red-300">
+                    <AlertCircle size={14} /> {notice}
+                  </div>
+                )}
+
                 <div className="space-y-4">
-                  {/* Interview Date picker */}
                   <div className="space-y-2">
-                    <label className="text-[10px] font-black text-text-muted uppercase tracking-widest flex items-center gap-1.5">
-                      <Calendar size={12} /> Schedule Interview
+                    <label className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-text-muted">
+                      <Briefcase size={12} /> Stage
                     </label>
-                    <input
-                      type="datetime-local"
-                      value={interviewDate}
-                      onChange={(e) => setInterviewDate(e.target.value)}
-                      className="w-full px-4 py-2.5 bg-bg border border-border rounded-xl text-text focus:outline-none focus:ring-2 focus:ring-accent/20 focus:border-accent transition-all shadow-sm text-sm"
-                    />
+                    <select
+                      value={formStatus}
+                      onChange={(event) => setFormStatus(event.target.value)}
+                      className="w-full rounded-xl border border-border bg-bg px-4 py-2.5 text-sm text-text focus:border-accent focus:outline-none"
+                    >
+                      {STATUS_OPTIONS.map((option) => (
+                        <option key={option} value={option}>
+                          {STATUS_LABEL[option]}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
-                  {/* Custom Notes */}
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <label className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-text-muted">
+                        <Calendar size={12} /> Interview
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={interviewDate}
+                        onChange={(event) => setInterviewDate(event.target.value)}
+                        className="w-full rounded-xl border border-border bg-bg px-3 py-2.5 text-xs text-text focus:border-accent focus:outline-none"
+                      />
+                      {interviewDate && (
+                        <button
+                          onClick={() => setInterviewDate("")}
+                          className="text-[9px] font-bold uppercase tracking-widest text-text-muted hover:text-red-400"
+                        >
+                          Clear date
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-text-muted">
+                        <CalendarClock size={12} /> Follow-up
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={followUpDate}
+                        onChange={(event) => setFollowUpDate(event.target.value)}
+                        className="w-full rounded-xl border border-border bg-bg px-3 py-2.5 text-xs text-text focus:border-accent focus:outline-none"
+                      />
+                      {followUpDate && (
+                        <button
+                          onClick={() => setFollowUpDate("")}
+                          className="text-[9px] font-bold uppercase tracking-widest text-text-muted hover:text-red-400"
+                        >
+                          Clear date
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
                   <div className="space-y-2">
-                    <label className="text-[10px] font-black text-text-muted uppercase tracking-widest flex items-center gap-1.5">
-                      <FileText size={12} /> Custom Notes
+                    <label className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-text-muted">
+                      <FileText size={12} /> Notes
                     </label>
                     <textarea
                       rows={4}
                       value={appNotes}
-                      onChange={(e) => setAppNotes(e.target.value)}
-                      placeholder="Add salary package details, contacts, or logs..."
-                      className="w-full px-4 py-3 bg-bg border border-border rounded-xl text-text placeholder-text-muted/40 focus:outline-none focus:ring-2 focus:ring-accent/20 focus:border-accent transition-all shadow-sm text-sm resize-none"
+                      onChange={(event) => setAppNotes(event.target.value)}
+                      placeholder="Contacts, salary details, interview feedback…"
+                      className="w-full resize-none rounded-xl border border-border bg-bg px-4 py-3 text-xs text-text placeholder:text-text-muted/40 focus:border-accent focus:outline-none"
                     />
                   </div>
+
+                  {timelineFor(selectedApp).length > 0 && (
+                    <div className="space-y-2 rounded-xl border border-border bg-bg-raised p-4">
+                      <p className="text-[10px] font-black uppercase tracking-widest text-text-muted">
+                        Timeline
+                      </p>
+                      <div className="space-y-3">
+                        {timelineFor(selectedApp)
+                          .slice()
+                          .reverse()
+                          .map((entry, index) => (
+                            <div
+                              key={`${entry.status}-${entry.at}-${index}`}
+                              className="flex items-start gap-3"
+                            >
+                              <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-accent" />
+                              <div>
+                                <p className="text-xs font-bold text-text">
+                                  {STATUS_LABEL[entry.status] || entry.status}
+                                </p>
+                                <p className="text-[10px] text-text-muted">
+                                  {formatDateTime(entry.at)}
+                                </p>
+                              </div>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
-                {/* Actions */}
-                <div className="flex flex-col sm:flex-row justify-between items-center gap-4 pt-4 border-t border-border/60">
+                <div className="flex flex-col items-center justify-between gap-3 border-t border-border pt-4 sm:flex-row">
                   <button
-                    onClick={() => handleDeleteApplication(selectedApp.id)}
-                    className="text-[9px] font-black text-red-500/60 hover:text-red-500 uppercase tracking-widest flex items-center gap-1"
+                    onClick={withdraw}
+                    disabled={saving || isClosed(selectedApp.status)}
+                    className="flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-red-400/70 hover:text-red-400 disabled:opacity-30"
                   >
-                    <Trash2 size={12} /> Remove Entry
+                    <Trash2 size={12} /> Remove entry
                   </button>
 
-                  <div className="flex gap-3 w-full sm:w-auto">
+                  <div className="flex w-full gap-3 sm:w-auto">
                     <button
                       onClick={() => setSelectedApp(null)}
-                      className="px-6 py-3 border border-border rounded-xl text-[10px] font-black text-text-muted uppercase tracking-widest hover:bg-bg-raised hover:text-text transition-colors"
+                      className="flex-1 rounded-xl border border-border px-5 py-2.5 text-[10px] font-black uppercase tracking-widest text-text-muted hover:bg-bg-raised hover:text-text sm:flex-none"
                     >
                       Cancel
                     </button>
                     <button
-                      onClick={handleSaveDetails}
-                      disabled={modalLoading}
-                      className="px-6 py-3 bg-accent text-bg-surface rounded-xl text-[10px] font-black uppercase tracking-widest hover:scale-105 active:scale-95 transition-transform flex items-center gap-2 disabled:opacity-50"
+                      onClick={saveDetails}
+                      disabled={saving}
+                      className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-[10px] font-black uppercase tracking-widest text-bg-surface transition-transform hover:scale-105 disabled:opacity-50 sm:flex-none"
                     >
-                      {modalLoading ? <Loader2 size={12} className="animate-spin" /> : null}
-                      <span>Save Changes</span>
+                      {saving && <Loader2 size={12} className="animate-spin" />}
+                      Save changes
                     </button>
                   </div>
                 </div>

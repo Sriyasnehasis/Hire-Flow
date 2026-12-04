@@ -1,7 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from typing import List, Optional
-from datetime import datetime
+from datetime import datetime, timezone
+import json
 from app.core.db import get_db
 from app.core.security import security_service
 from app.models.user import User
@@ -11,6 +12,51 @@ from app.services.ai_service import get_ats_score
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/applications", tags=["Job Applications"])
+
+
+def _parse_dt(value: Optional[str]) -> Optional[datetime]:
+    """Parse an ISO datetime from the client and normalise it to naive UTC."""
+    if not value:
+        return None
+    cleaned = value.strip().replace("Z", "+00:00")
+    parsed = datetime.fromisoformat(cleaned)
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed
+
+
+def _iso_utc(value: Optional[datetime]) -> Optional[str]:
+    """Serialise a naive-UTC datetime with an explicit Z so clients agree."""
+    if not value:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _load_history(raw: Optional[str]) -> list:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, list) else []
+    except (ValueError, TypeError):
+        return []
+
+
+def _append_history(raw: Optional[str], new_status: str) -> str:
+    history = _load_history(raw)
+    history.append({"status": new_status, "at": datetime.now(timezone.utc).isoformat()})
+    return json.dumps(history)
+
+
+def _effective_notes(application: JobApplication) -> Optional[str]:
+    """Prefer the main notes field, but fall back to legacy interview notes."""
+    return (
+        application.notes
+        if application.notes is not None
+        else application.interview_notes
+    )
 
 
 class JobApplicationResponse(BaseModel):
@@ -32,9 +78,10 @@ class ApplicationRequest(BaseModel):
 
 
 class ApplicationStatusUpdate(BaseModel):
-    status: str  # applied, rejected, interview, accepted, withdrawn
-    interview_scheduled: str = None  # ISO datetime for interview
-    notes: str = None
+    status: Optional[str] = None  # applied, rejected, interview, accepted, withdrawn, pending
+    interview_scheduled: Optional[str] = None  # ISO datetime; null clears it
+    follow_up_at: Optional[str] = None  # ISO datetime; null clears it
+    notes: Optional[str] = None  # null clears notes
 
 
 @router.post("/apply")
@@ -90,6 +137,7 @@ async def apply_to_job(
         # If it's already there but status is different, update the status
         if existing.status != target_status:
             existing.status = target_status
+            existing.status_history = _append_history(existing.status_history, target_status)
             existing.last_updated = datetime.utcnow()
             db.commit()
             db.refresh(existing)
@@ -115,7 +163,8 @@ async def apply_to_job(
         job_listing_id=payload.job_listing_id,
         status=target_status,
         ai_match_score=match_score,
-        applied_at=datetime.utcnow()
+        applied_at=datetime.utcnow(),
+        status_history=_append_history(None, target_status),
     )
     
     db.add(application)
@@ -153,12 +202,16 @@ async def list_applications(
             "job_title": app.job_listing.title if app.job_listing else "N/A",
             "company": app.job_listing.company if app.job_listing else "N/A",
             "location": app.job_listing.location if app.job_listing else "N/A",
+            "job_url": app.job_listing.job_url if app.job_listing else None,
+            "source": app.job_listing.source if app.job_listing else None,
             "status": app.status,
             "ai_match_score": app.ai_match_score,
-            "applied_at": app.applied_at.isoformat() if app.applied_at else None,
-            "last_updated": app.last_updated.isoformat() if app.last_updated else None,
-            "interview_scheduled": app.interview_scheduled.isoformat() if app.interview_scheduled else None,
-            "notes": app.notes
+            "applied_at": _iso_utc(app.applied_at),
+            "last_updated": _iso_utc(app.last_updated),
+            "interview_scheduled": _iso_utc(app.interview_scheduled),
+            "follow_up_at": _iso_utc(app.follow_up_at),
+            "notes": _effective_notes(app),
+            "status_history": _load_history(app.status_history),
         })
     
     return result
@@ -195,11 +248,13 @@ async def get_application_details(
         "status": application.status,
         "ai_match_score": application.ai_match_score,
         "cover_letter": application.cover_letter,
-        "notes": application.notes,
-        "applied_at": application.applied_at.isoformat(),
-        "last_updated": application.last_updated.isoformat(),
-        "interview_scheduled": application.interview_scheduled.isoformat() if application.interview_scheduled else None,
-        "interview_notes": application.interview_notes
+        "notes": _effective_notes(application),
+        "applied_at": _iso_utc(application.applied_at),
+        "last_updated": _iso_utc(application.last_updated),
+        "interview_scheduled": _iso_utc(application.interview_scheduled),
+        "interview_notes": application.interview_notes,
+        "follow_up_at": _iso_utc(application.follow_up_at),
+        "status_history": _load_history(application.status_history),
     }
 
 
@@ -219,35 +274,48 @@ async def update_application_status(
     if not application:
         raise HTTPException(status_code=404, detail="Application not found")
     
-    # Validate status
-    try:
-        ApplicationStatus(payload.status)
-    except ValueError:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid status. Must be one of: {[s.value for s in ApplicationStatus]}"
-        )
-    
-    application.status = payload.status
+    # Validate status when provided
+    if payload.status is not None:
+        try:
+            ApplicationStatus(payload.status)
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid status. Must be one of: {[s.value for s in ApplicationStatus]}"
+            )
+
+        if payload.status != application.status:
+            application.status = payload.status
+            application.status_history = _append_history(
+                application.status_history, payload.status
+            )
+
+    # Use model_fields_set so an explicit null clears the field while an
+    # omitted field leaves it untouched.
+    fields_set = payload.model_fields_set
+    if "interview_scheduled" in fields_set:
+        application.interview_scheduled = _parse_dt(payload.interview_scheduled)
+
+    if "follow_up_at" in fields_set:
+        application.follow_up_at = _parse_dt(payload.follow_up_at)
+
+    if "notes" in fields_set:
+        application.notes = payload.notes
+
     application.last_updated = datetime.utcnow()
-    
-    if payload.interview_scheduled:
-        application.interview_scheduled = datetime.fromisoformat(payload.interview_scheduled)
-    
-    if payload.notes:
-        application.interview_notes = payload.notes
-    
     db.commit()
     db.refresh(application)
-    
+
     return {
         "id": application.id,
         "status": application.status,
         "ai_match_score": application.ai_match_score,
-        "notes": application.interview_notes,
-        "interview_scheduled": application.interview_scheduled.isoformat() if application.interview_scheduled else None,
-        "last_updated": application.last_updated.isoformat(),
-        "message": "Application status updated"
+        "notes": _effective_notes(application),
+        "interview_scheduled": _iso_utc(application.interview_scheduled),
+        "follow_up_at": _iso_utc(application.follow_up_at),
+        "status_history": _load_history(application.status_history),
+        "last_updated": _iso_utc(application.last_updated),
+        "message": "Application updated"
     }
 
 
@@ -291,6 +359,9 @@ async def withdraw_application(
         raise HTTPException(status_code=404, detail="Application not found")
     
     application.status = ApplicationStatus.WITHDRAWN.value
+    application.status_history = _append_history(
+        application.status_history, ApplicationStatus.WITHDRAWN.value
+    )
     application.last_updated = datetime.utcnow()
     db.commit()
     
