@@ -10,6 +10,7 @@ from app.models.job import JobListing
 from app.models.resume import Resume
 from app.models.application import JobApplication, ApplicationStatus
 from app.services.ai_service import get_ats_score
+from app.services.follow_up_service import find_hr_contact, send_follow_up_email
 from app.utils.resume_helpers import compile_resume_text
 from pydantic import BaseModel
 
@@ -142,6 +143,10 @@ class ApplicationStatusUpdate(BaseModel):
     notes: Optional[str] = None  # null clears notes
 
 
+class FollowUpRequest(BaseModel):
+    channel: str = "auto"  # auto, user, hr
+
+
 @router.post("/apply")
 async def apply_to_job(
     payload: ApplicationRequest,
@@ -264,6 +269,11 @@ async def list_applications(
             "status_history": _load_history(app.status_history),
             "resume_id": app.resume_id,
             "has_resume_snapshot": bool(app.resume_snapshot),
+            "follow_up_reminder_status": app.follow_up_reminder_status,
+            "follow_up_reminder_sent_at": _iso_utc(app.follow_up_reminder_sent_at),
+            "follow_up_reminder_channel": app.follow_up_reminder_channel,
+            "follow_up_reminder_recipient": app.follow_up_reminder_recipient,
+            "follow_up_reminder_error": app.follow_up_reminder_error,
         })
     
     return result
@@ -309,6 +319,11 @@ async def get_application_details(
         "status_history": _load_history(application.status_history),
         "resume_id": application.resume_id,
         "has_resume_snapshot": bool(application.resume_snapshot),
+        "follow_up_reminder_status": application.follow_up_reminder_status,
+        "follow_up_reminder_sent_at": _iso_utc(application.follow_up_reminder_sent_at),
+        "follow_up_reminder_channel": application.follow_up_reminder_channel,
+        "follow_up_reminder_recipient": application.follow_up_reminder_recipient,
+        "follow_up_reminder_error": application.follow_up_reminder_error,
     }
 
 
@@ -351,7 +366,15 @@ async def update_application_status(
         application.interview_scheduled = _parse_dt(payload.interview_scheduled)
 
     if "follow_up_at" in fields_set:
-        application.follow_up_at = _parse_dt(payload.follow_up_at)
+        new_follow_up = _parse_dt(payload.follow_up_at)
+        if new_follow_up != application.follow_up_at:
+            # A new date is a new reminder; clear the previous delivery state.
+            application.follow_up_reminder_status = None
+            application.follow_up_reminder_sent_at = None
+            application.follow_up_reminder_channel = None
+            application.follow_up_reminder_recipient = None
+            application.follow_up_reminder_error = None
+        application.follow_up_at = new_follow_up
 
     if "notes" in fields_set:
         application.notes = payload.notes
@@ -368,6 +391,11 @@ async def update_application_status(
         "interview_scheduled": _iso_utc(application.interview_scheduled),
         "follow_up_at": _iso_utc(application.follow_up_at),
         "status_history": _load_history(application.status_history),
+        "follow_up_reminder_status": application.follow_up_reminder_status,
+        "follow_up_reminder_sent_at": _iso_utc(application.follow_up_reminder_sent_at),
+        "follow_up_reminder_channel": application.follow_up_reminder_channel,
+        "follow_up_reminder_recipient": application.follow_up_reminder_recipient,
+        "follow_up_reminder_error": application.follow_up_reminder_error,
         "last_updated": _iso_utc(application.last_updated),
         "message": "Application updated"
     }
@@ -421,13 +449,77 @@ async def withdraw_application(
     
     return {"message": "Application withdrawn", "application_id": application.id}
 
-async def send_follow_up(
+@router.post("/{application_id}/follow-up")
+def send_follow_up(
     application_id: int,
+    payload: Optional[FollowUpRequest] = None,
+    current_user_id: int = Depends(security_service.get_user_from_token),
     db: Session = Depends(get_db)
 ):
-    """Send follow-up email to HR"""
-    # TODO: Implement follow-up email sending
-    return {"message": "Follow-up email sent"}
+    """Send a follow-up email now.
+
+    channel="user" emails the candidate a reminder, "hr" emails the saved HR
+    contact for this company, and "auto" prefers HR when a contact exists.
+    """
+    application = db.query(JobApplication).filter(
+        JobApplication.id == application_id,
+        JobApplication.user_id == current_user_id
+    ).first()
+
+    if not application:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    closed = {
+        ApplicationStatus.REJECTED.value,
+        ApplicationStatus.WITHDRAWN.value,
+        ApplicationStatus.ACCEPTED.value,
+    }
+    if application.status in closed:
+        raise HTTPException(
+            status_code=400,
+            detail="This application is closed; no follow-up is needed.",
+        )
+
+    user = db.query(User).filter(User.id == current_user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    channel = (payload.channel if payload else "auto") or "auto"
+    if channel not in ("auto", "user", "hr"):
+        raise HTTPException(
+            status_code=400, detail="channel must be auto, user, or hr"
+        )
+    if channel == "auto":
+        company = application.job_listing.company if application.job_listing else None
+        channel = "hr" if find_hr_contact(db, user.id, company) else "user"
+
+    try:
+        result = send_follow_up_email(db, application, user, channel=channel)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    if result["status"] == "demo":
+        message = (
+            "Demo mode: SMTP is not configured, so the email was logged "
+            "instead of sent."
+        )
+    elif result["status"] == "sent":
+        message = (
+            "Reminder sent to your email."
+            if channel == "user"
+            else "Follow-up email sent to your HR contact."
+        )
+    else:
+        message = result.get("message") or "Could not send the email."
+
+    return {
+        "application_id": application.id,
+        **result,
+        "reminder_status": application.follow_up_reminder_status,
+        "reminder_sent_at": _iso_utc(application.follow_up_reminder_sent_at),
+        "reminder_recipient": application.follow_up_reminder_recipient,
+        "message": message,
+    }
 
 @router.get("/{application_id}/skill-gaps")
 async def get_skill_gaps_for_application(

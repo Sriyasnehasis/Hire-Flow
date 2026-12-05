@@ -19,6 +19,7 @@ import {
   ExternalLink,
   FileText,
   Loader2,
+  Mail,
   MapPin,
   RefreshCw,
   Send,
@@ -53,6 +54,11 @@ interface Application {
   status_history?: TimelineEntry[];
   resume_id?: number | null;
   has_resume_snapshot?: boolean;
+  follow_up_reminder_status?: string | null;
+  follow_up_reminder_sent_at?: string | null;
+  follow_up_reminder_channel?: string | null;
+  follow_up_reminder_recipient?: string | null;
+  follow_up_reminder_error?: string | null;
 }
 
 interface GapResource {
@@ -232,6 +238,13 @@ export default function TrackerPage() {
   const [selectedApp, setSelectedApp] = useState<Application | null>(null);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [followUpSending, setFollowUpSending] = useState<"user" | "hr" | null>(
+    null,
+  );
+  const [followUpNote, setFollowUpNote] = useState<{
+    kind: "ok" | "error";
+    text: string;
+  } | null>(null);
 
   const [formStatus, setFormStatus] = useState("applied");
   const [interviewDate, setInterviewDate] = useState("");
@@ -311,6 +324,8 @@ export default function TrackerPage() {
     setFollowUpDate(toLocalInput(app.follow_up_at));
     setAppNotes(app.notes || "");
     setNotice(null);
+    setFollowUpNote(null);
+    setFollowUpSending(null);
     void loadSkillGap(app.job_id, app.id);
   };
 
@@ -394,6 +409,57 @@ export default function TrackerPage() {
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const sendFollowUp = async (channel: "user" | "hr") => {
+    if (!selectedApp) return;
+    setFollowUpSending(channel);
+    setFollowUpNote(null);
+    try {
+      const res = await apiFetch(
+        `/applications/${selectedApp.id}/follow-up`,
+        {
+          method: "POST",
+          body: JSON.stringify({ channel }),
+        },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          typeof data.detail === "string"
+            ? data.detail
+            : "Could not send the follow-up email.",
+        );
+      }
+      const patch = {
+        follow_up_reminder_status: data.reminder_status ?? data.status ?? null,
+        follow_up_reminder_sent_at: data.reminder_sent_at ?? null,
+        follow_up_reminder_channel: data.channel ?? channel,
+        follow_up_reminder_recipient: data.reminder_recipient ?? null,
+        follow_up_reminder_error:
+          data.status === "failed" ? data.message || "Send failed" : null,
+      };
+      setSelectedApp((prev) => (prev ? { ...prev, ...patch } : prev));
+      setApplications((prev) =>
+        prev.map((app) =>
+          app.id === selectedApp.id ? { ...app, ...patch } : app,
+        ),
+      );
+      setFollowUpNote({
+        kind: data.status === "failed" ? "error" : "ok",
+        text: data.message || "Follow-up email sent.",
+      });
+    } catch (err) {
+      setFollowUpNote({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Could not send the follow-up email.",
+      });
+    } finally {
+      setFollowUpSending(null);
     }
   };
 
@@ -1017,6 +1083,74 @@ export default function TrackerPage() {
                         >
                           Clear date
                         </button>
+                      )}
+
+                      {selectedApp.follow_up_reminder_status && (
+                        <p
+                          className={`text-[10px] font-semibold ${
+                            selectedApp.follow_up_reminder_status === "failed"
+                              ? "text-red-400"
+                              : selectedApp.follow_up_reminder_status === "demo"
+                                ? "text-amber-400"
+                                : "text-emerald-400"
+                          }`}
+                        >
+                          {selectedApp.follow_up_reminder_status === "sent" &&
+                            `Reminder sent ${formatDateTime(
+                              selectedApp.follow_up_reminder_sent_at,
+                            )} to ${selectedApp.follow_up_reminder_recipient}`}
+                          {selectedApp.follow_up_reminder_status === "demo" &&
+                            `Demo mode: logged ${formatDateTime(
+                              selectedApp.follow_up_reminder_sent_at,
+                            )} for ${
+                              selectedApp.follow_up_reminder_recipient
+                            } (SMTP not configured)`}
+                          {selectedApp.follow_up_reminder_status === "failed" &&
+                            `Last attempt failed: ${
+                              selectedApp.follow_up_reminder_error ||
+                              "unknown error"
+                            }`}
+                          {selectedApp.follow_up_reminder_status ===
+                            "sending" && "Sending reminder…"}
+                        </p>
+                      )}
+
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          onClick={() => sendFollowUp("user")}
+                          disabled={followUpSending !== null}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[9px] font-black uppercase tracking-widest text-text-muted hover:text-accent disabled:opacity-50"
+                        >
+                          {followUpSending === "user" ? (
+                            <Loader2 size={11} className="animate-spin" />
+                          ) : (
+                            <Mail size={11} />
+                          )}
+                          Remind me
+                        </button>
+                        <button
+                          onClick={() => sendFollowUp("hr")}
+                          disabled={followUpSending !== null}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-[9px] font-black uppercase tracking-widest text-text-muted hover:text-accent disabled:opacity-50"
+                        >
+                          {followUpSending === "hr" ? (
+                            <Loader2 size={11} className="animate-spin" />
+                          ) : (
+                            <Send size={11} />
+                          )}
+                          Email HR
+                        </button>
+                      </div>
+                      {followUpNote && (
+                        <p
+                          className={`text-[10px] font-semibold ${
+                            followUpNote.kind === "ok"
+                              ? "text-emerald-400"
+                              : "text-red-400"
+                          }`}
+                        >
+                          {followUpNote.text}
+                        </p>
                       )}
                     </div>
                   </div>

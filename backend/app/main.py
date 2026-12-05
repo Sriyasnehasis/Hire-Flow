@@ -1,6 +1,10 @@
 from dotenv import load_dotenv
 load_dotenv()
 
+import asyncio
+import os
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.db import engine, Base
@@ -40,10 +44,35 @@ if _db_ready:
     except Exception as e:
         print(f"[STARTUP] Warning: Could not inspect tables: {e}")
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Run background jobs for the lifetime of the API process."""
+    worker_task = None
+    enabled = os.getenv("FOLLOWUP_WORKER_ENABLED", "1").lower() not in (
+        "0",
+        "false",
+        "no",
+    )
+    if enabled:
+        from app.services.follow_up_service import follow_up_worker_loop
+
+        worker_task = asyncio.create_task(follow_up_worker_loop())
+    try:
+        yield
+    finally:
+        if worker_task:
+            worker_task.cancel()
+            try:
+                await worker_task
+            except asyncio.CancelledError:
+                pass
+
+
 app = FastAPI(
     title="CareerZene API",
     description="CareerZene — AI-powered career platform",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 # CORS — set CORS_ORIGINS (comma-separated) in production; credentials are

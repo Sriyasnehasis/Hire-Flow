@@ -44,6 +44,14 @@ class JobApplication(Base):
     # Follow-up reminders and an append-only status timeline (JSON list).
     follow_up_at = Column(DateTime, nullable=True)
     status_history = Column(Text, nullable=True)
+
+    # Delivery state for the follow-up reminder tied to the current date.
+    # Reset whenever follow_up_at changes so a new date sends a new reminder.
+    follow_up_reminder_status = Column(String, nullable=True)  # sending, sent, demo, failed
+    follow_up_reminder_sent_at = Column(DateTime, nullable=True)
+    follow_up_reminder_channel = Column(String, nullable=True)  # user, hr
+    follow_up_reminder_recipient = Column(String, nullable=True)
+    follow_up_reminder_error = Column(Text, nullable=True)
     
     # Relationships
     user = relationship("User", back_populates="applications")
