@@ -51,6 +51,8 @@ interface Application {
   follow_up_at: string | null;
   notes: string | null;
   status_history?: TimelineEntry[];
+  resume_id?: number | null;
+  has_resume_snapshot?: boolean;
 }
 
 interface GapResource {
@@ -61,6 +63,8 @@ interface GapResource {
 
 interface SkillGapReport {
   job?: { id?: number; title?: string; company?: string; location?: string };
+  application_id?: number | null;
+  resume_snapshot_used?: boolean;
   overall_match_percentage?: number;
   overall_match?: number;
   matched_skills?: string[];
@@ -267,13 +271,14 @@ export default function TrackerPage() {
    * so reopening a card is instant; "Re-analyze" forces a fresh comparison.
    */
   const loadSkillGap = useCallback(
-    async (jobId: number, force = false) => {
+    async (jobId: number, applicationId?: number, force = false) => {
       if (!token || !jobId) return;
       if (!force && gapByJob[jobId]) return;
       setGapLoadingJob(jobId);
       setGapError(null);
       try {
-        const res = await apiFetch(`/jobs/skill-gap/${jobId}`, {
+        const query = applicationId ? `?application_id=${applicationId}` : "";
+        const res = await apiFetch(`/jobs/skill-gap/${jobId}${query}`, {
           timeoutMs: 90000,
         });
         if (!res.ok) {
@@ -306,7 +311,7 @@ export default function TrackerPage() {
     setFollowUpDate(toLocalInput(app.follow_up_at));
     setAppNotes(app.notes || "");
     setNotice(null);
-    void loadSkillGap(app.job_id);
+    void loadSkillGap(app.job_id, app.id);
   };
 
   const applyUpdate = (updated: any) => {
@@ -797,7 +802,7 @@ export default function TrackerPage() {
                     <div className="flex items-center gap-2">
                       {selectedGap && (
                         <button
-                          onClick={() => loadSkillGap(selectedApp.job_id, true)}
+                          onClick={() => loadSkillGap(selectedApp.job_id, selectedApp.id, true)}
                           disabled={selectedGapLoading}
                           className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-[9px] font-black uppercase tracking-widest text-text-muted hover:text-accent disabled:opacity-50"
                         >
@@ -811,13 +816,19 @@ export default function TrackerPage() {
                         </button>
                       )}
                       <Link
-                        href={`/skill-gap?job=${selectedApp.job_id}`}
+                        href={`/skill-gap?job=${selectedApp.job_id}&application=${selectedApp.id}`}
                         className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-[9px] font-black uppercase tracking-widest text-text-muted hover:text-accent"
                       >
                         Full report <ArrowUpRight size={10} />
                       </Link>
                     </div>
                   </div>
+
+                  {selectedGap?.resume_snapshot_used && (
+                    <p className="mt-2 text-[10px] font-semibold text-text-muted">
+                      Based on the resume you submitted with this application.
+                    </p>
+                  )}
 
                   {selectedGapLoading && !selectedGap ? (
                     <div className="mt-4 flex items-center gap-2 text-xs text-text-muted">
@@ -830,7 +841,7 @@ export default function TrackerPage() {
                         {selectedGapError}
                       </p>
                       <button
-                        onClick={() => loadSkillGap(selectedApp.job_id, true)}
+                        onClick={() => loadSkillGap(selectedApp.job_id, selectedApp.id, true)}
                         className="mt-2 inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-red-200 hover:text-red-100"
                       >
                         <RefreshCw size={10} /> Try again
@@ -942,7 +953,7 @@ export default function TrackerPage() {
                     </div>
                   ) : (
                     <button
-                      onClick={() => loadSkillGap(selectedApp.job_id, true)}
+                      onClick={() => loadSkillGap(selectedApp.job_id, selectedApp.id, true)}
                       className="mt-3 inline-flex items-center gap-2 rounded-xl border border-border bg-bg-surface px-3 py-2 text-[10px] font-black uppercase tracking-widest text-text-muted hover:text-accent"
                     >
                       <Target size={11} /> Check my fit

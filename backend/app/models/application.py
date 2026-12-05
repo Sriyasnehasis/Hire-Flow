@@ -27,6 +27,11 @@ class JobApplication(Base):
     ai_match_score = Column(Float, nullable=True)  # 0-100 skill match score
     cover_letter = Column(Text, nullable=True)  # Generated or custom cover letter
     notes = Column(Text, nullable=True)  # User notes about application
+
+    # Resume snapshot captured when the application was created, so skill
+    # gaps reflect the version that was actually submitted.
+    resume_id = Column(Integer, ForeignKey("resumes.id"), nullable=True)
+    resume_snapshot = Column(Text, nullable=True)
     
     # Timestamps
     applied_at = Column(DateTime, default=datetime.utcnow, index=True)

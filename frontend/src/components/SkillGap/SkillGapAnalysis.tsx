@@ -19,6 +19,8 @@ import {
 
 interface SkillGapAnalysisProps {
   jobId?: number;
+  /** Tracked application whose submitted resume snapshot should be analysed. */
+  applicationId?: number;
   jobTitle?: string;
   company?: string;
   resumeText?: string;
@@ -57,6 +59,7 @@ function toneFor(score: number) {
 
 export default function SkillGapAnalysis({
   jobId,
+  applicationId,
   jobTitle,
   company,
   resumeText,
@@ -104,9 +107,15 @@ export default function SkillGapAnalysis({
     setError(null);
     try {
       if (jobId) {
-        const data = await apiGetJson<any>(`/jobs/skill-gap/${jobId}`, {
-          timeoutMs: 60000,
-        });
+        const query = applicationId
+          ? `?application_id=${applicationId}`
+          : "";
+        const data = await apiGetJson<any>(
+          `/jobs/skill-gap/${jobId}${query}`,
+          {
+            timeoutMs: 60000,
+          },
+        );
         setAnalysis(data);
       } else if (resumeText && jobDescription) {
         const combinedResume = `${resumeText} ${extraSkills.join(" ")}`.trim();
@@ -131,7 +140,7 @@ export default function SkillGapAnalysis({
     } finally {
       setLoading(false);
     }
-  }, [jobId, resumeText, jobDescription, token, extraSkills]);
+  }, [jobId, applicationId, resumeText, jobDescription, token, extraSkills]);
 
   useEffect(() => {
     if (token && (jobId || (resumeText && jobDescription))) {
@@ -242,12 +251,15 @@ export default function SkillGapAnalysis({
         kind: "ok",
         text: already
           ? `${key} is already on your resume.`
-          : `${key} added to your resume. Re-checking your match…`,
+          : applicationId
+            ? `${key} added to your current resume. This report stays based on the resume you submitted with this application.`
+            : `${key} added to your resume. Re-checking your match…`,
       });
 
       // Give the write a moment to settle, then recompute the match. For a
       // pasted JD the extraSkills state change re-runs the analysis already.
-      if (jobId) window.setTimeout(() => fetchSkillGap(), 600);
+      // A snapshot report intentionally stays frozen, so don't re-fetch it.
+      if (jobId && !applicationId) window.setTimeout(() => fetchSkillGap(), 600);
     } catch (err) {
       setNote({
         kind: "error",
@@ -314,6 +326,12 @@ export default function SkillGapAnalysis({
           {(company || analysis?.job?.company) && (
             <p className="mt-1 text-xs font-semibold text-text-muted">
               {company || analysis?.job?.company}
+            </p>
+          )}
+          {analysis?.resume_snapshot_used && (
+            <p className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-border bg-bg-raised px-3 py-1 text-[10px] font-semibold text-text-muted">
+              <Target size={10} className="text-accent" />
+              Based on the resume you submitted with this application
             </p>
           )}
         </div>

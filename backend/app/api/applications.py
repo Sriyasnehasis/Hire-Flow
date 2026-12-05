@@ -7,8 +7,10 @@ from app.core.db import get_db
 from app.core.security import security_service
 from app.models.user import User
 from app.models.job import JobListing
+from app.models.resume import Resume
 from app.models.application import JobApplication, ApplicationStatus
 from app.services.ai_service import get_ats_score
+from app.utils.resume_helpers import compile_resume_text
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/applications", tags=["Job Applications"])
@@ -59,6 +61,62 @@ def _effective_notes(application: JobApplication) -> Optional[str]:
     )
 
 
+def _resume_text_for(resume: Optional[Resume]) -> Optional[str]:
+    """Return a resume's plain text, compiling built resumes on demand."""
+    if not resume:
+        return None
+    if not resume.raw_text:
+        resume.raw_text = compile_resume_text(resume)
+    return resume.raw_text or None
+
+
+def _resolve_submission_resume(
+    db: Session, user: User, resume_id: Optional[int]
+) -> tuple[Optional[Resume], str]:
+    """Resolve the resume a new application should be submitted with."""
+    resume = None
+    if resume_id:
+        resume = (
+            db.query(Resume)
+            .filter(Resume.id == resume_id, Resume.user_id == user.id)
+            .first()
+        )
+        if not resume:
+            raise HTTPException(status_code=404, detail="Resume not found")
+    else:
+        resume = (
+            db.query(Resume)
+            .filter(Resume.user_id == user.id, Resume.is_current == True)
+            .first()
+        )
+
+    snapshot = _resume_text_for(resume)
+    if snapshot:
+        return resume, snapshot
+
+    # No saved resume text: fall back to the synced profile text.
+    if user.resume_text:
+        return resume, user.resume_text
+
+    raise HTTPException(status_code=400, detail="Please upload your resume first")
+
+
+def _current_resume_text(db: Session, user: User) -> Optional[str]:
+    """Best-effort current resume text for applications without a snapshot."""
+    if user.resume_text:
+        return user.resume_text
+    resume = (
+        db.query(Resume)
+        .filter(Resume.user_id == user.id, Resume.is_current == True)
+        .first()
+    )
+    text = _resume_text_for(resume)
+    if text:
+        user.resume_text = text
+        db.commit()
+    return text
+
+
 class JobApplicationResponse(BaseModel):
     id: int
     user_id: int
@@ -100,22 +158,12 @@ async def apply_to_job(
     user = db.query(User).filter(User.id == current_user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-        
-    if not user.resume_text:
-        # Self-healing fallback: sync raw_text or compiled text from current active Resume
-        from app.models.resume import Resume
-        from app.utils.resume_helpers import compile_resume_text
-        current_resume = db.query(Resume).filter(
-            Resume.user_id == current_user_id,
-            Resume.is_current == True
-        ).first()
-        if current_resume:
-            if not current_resume.raw_text:
-                current_resume.raw_text = compile_resume_text(current_resume)
-            user.resume_text = current_resume.raw_text
-            db.commit()
-        else:
-            raise HTTPException(status_code=400, detail="Please upload your resume first")
+
+    # Capture the resume version being submitted so this application's skill
+    # gap keeps reflecting it even after the resume is edited later.
+    submission_resume, resume_snapshot = _resolve_submission_resume(
+        db, user, payload.resume_id
+    )
 
     # Validate status parameter
     target_status = payload.status or "applied"
@@ -150,9 +198,9 @@ async def apply_to_job(
             }
         raise HTTPException(status_code=400, detail=f"You have already added this job as {target_status}")
 
-    # Calculate match score
+    # Calculate match score against the submitted resume snapshot
     try:
-        analysis = await get_ats_score(user.resume_text, job.description or "")
+        analysis = await get_ats_score(resume_snapshot, job.description or "")
         match_score = float(analysis.get("score", 0))
     except:
         match_score = 0.0
@@ -165,6 +213,8 @@ async def apply_to_job(
         ai_match_score=match_score,
         applied_at=datetime.utcnow(),
         status_history=_append_history(None, target_status),
+        resume_id=submission_resume.id if submission_resume else None,
+        resume_snapshot=resume_snapshot,
     )
     
     db.add(application)
@@ -212,6 +262,8 @@ async def list_applications(
             "follow_up_at": _iso_utc(app.follow_up_at),
             "notes": _effective_notes(app),
             "status_history": _load_history(app.status_history),
+            "resume_id": app.resume_id,
+            "has_resume_snapshot": bool(app.resume_snapshot),
         })
     
     return result
@@ -255,6 +307,8 @@ async def get_application_details(
         "interview_notes": application.interview_notes,
         "follow_up_at": _iso_utc(application.follow_up_at),
         "status_history": _load_history(application.status_history),
+        "resume_id": application.resume_id,
+        "has_resume_snapshot": bool(application.resume_snapshot),
     }
 
 

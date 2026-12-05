@@ -35,6 +35,9 @@ export default function SkillGapPage() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [selectedJobId, setSelectedJobId] = useState<number | null>(null);
   const [requestedJobId, setRequestedJobId] = useState<number | null>(null);
+  const [requestedApplicationId, setRequestedApplicationId] = useState<
+    number | null
+  >(null);
   const [mounted, setMounted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -48,10 +51,16 @@ export default function SkillGapPage() {
 
   useEffect(() => {
     setMounted(true);
-    // Deep link from the Application Tracker: /skill-gap?job=123
-    const raw = new URLSearchParams(window.location.search).get("job");
+    // Deep link from the Application Tracker: /skill-gap?job=123&application=8
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get("job");
     const parsed = raw ? Number(raw) : NaN;
     if (Number.isFinite(parsed) && parsed > 0) setRequestedJobId(parsed);
+    const rawApp = params.get("application");
+    const parsedApp = rawApp ? Number(rawApp) : NaN;
+    if (Number.isFinite(parsedApp) && parsedApp > 0) {
+      setRequestedApplicationId(parsedApp);
+    }
   }, []);
 
   const fetchJobs = useCallback(
@@ -294,8 +303,9 @@ export default function SkillGapPage() {
                 />
               ) : selectedJobId ? (
                 <SkillGapAnalysis
-                  key={selectedJobId}
+                  key={`${selectedJobId}:${requestedApplicationId ?? ""}`}
                   jobId={selectedJobId}
+                  applicationId={requestedApplicationId ?? undefined}
                   jobTitle={selectedJob?.title}
                   company={selectedJob?.company}
                 />

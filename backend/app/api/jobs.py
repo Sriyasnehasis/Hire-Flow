@@ -8,13 +8,12 @@ from app.models.user import User
 from app.models.application import JobApplication, ApplicationStatus
 from app.services.ai_service import get_ats_score, _rule_based_ats
 from app.services.ats_analyzer import ats_analyzer
+from app.services.skill_gap_service import get_cached_skill_gap_report
 from pydantic import BaseModel
 from typing import Optional, List
 import datetime
-import hashlib
 import json
 import re
-import time
 
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
 
@@ -176,6 +175,34 @@ def ensure_user_resume_text(user: User, db: Session) -> str:
         return user.resume_text
         
     raise HTTPException(status_code=400, detail="Please upload your resume first")
+
+
+def resolve_resume_text_for_application(
+    db: Session,
+    user: User,
+    job_id: int,
+    application_id: Optional[int],
+) -> tuple[str, bool]:
+    """
+    Use the resume snapshot captured when the application was created.
+
+    Returns (resume_text, used_snapshot). Falls back to the user's current
+    resume for applications tracked before snapshots existed, so old entries
+    keep working.
+    """
+    if application_id is not None:
+        application = (
+            db.query(JobApplication)
+            .filter(
+                JobApplication.id == application_id,
+                JobApplication.user_id == user.id,
+                JobApplication.job_listing_id == job_id,
+            )
+            .first()
+        )
+        if application and application.resume_snapshot:
+            return application.resume_snapshot, True
+    return ensure_user_resume_text(user, db), False
 
 
 @router.get("/search")
@@ -730,83 +757,38 @@ async def bulk_apply(user_id: int, domain: str, db: Session = Depends(get_db)):
 
 # ========== SEGMENT E: SKILL GAP ANALYSIS ==========
 
-# AI-backed analysis can return slightly different numbers on every call. That
-# is fine for a one-off report but confusing when the same tracked application
-# shows a different match each time it is opened. Memoise by user + resume +
-# job description so a report stays stable until the resume changes.
-_SKILL_GAP_CACHE_TTL = 3600
-_SKILL_GAP_CACHE_MAX = 512
-_skill_gap_cache: dict[str, tuple[float, dict]] = {}
-
-
-def _skill_gap_cache_key(user_id: int, resume_text: str, job_description: str) -> str:
-    digest = hashlib.sha256(
-        f"{resume_text or ''}\n---\n{job_description or ''}".encode("utf-8")
-    ).hexdigest()
-    return f"skillgap:{user_id}:{digest}"
-
-
-async def _cached_skill_gap_report(
-    user: User, resume_text: str, job_description: str
-) -> dict:
-    key = _skill_gap_cache_key(user.id, resume_text, job_description)
-    now = time.time()
-    entry = _skill_gap_cache.get(key)
-    if entry and now - entry[0] < _SKILL_GAP_CACHE_TTL:
-        return entry[1]
-
-    # Shared cache across workers when Redis is available.
-    from app.core.redis_client import redis_client
-
-    cached_raw = redis_client.get(key)
-    if cached_raw:
-        try:
-            cached = json.loads(cached_raw)
-            if isinstance(cached, dict) and "overall_match_percentage" in cached:
-                _skill_gap_cache[key] = (now, cached)
-                return cached
-        except (ValueError, TypeError):
-            pass
-
-    report = await ats_analyzer.analyze_resume_dynamic(
-        resume_text,
-        job_description,
-        years_of_experience=user.years_of_experience,
-        preferred_roles=user.preferred_roles,
-    )
-
-    _skill_gap_cache[key] = (now, report)
-    redis_client.set(key, json.dumps(report), ex=_SKILL_GAP_CACHE_TTL)
-    if len(_skill_gap_cache) > _SKILL_GAP_CACHE_MAX:
-        oldest = sorted(_skill_gap_cache.items(), key=lambda item: item[1][0])
-        for old_key, _ in oldest[: len(_skill_gap_cache) - _SKILL_GAP_CACHE_MAX]:
-            _skill_gap_cache.pop(old_key, None)
-    return report
-
-
 @router.get("/skill-gap/{job_id}")
 async def get_skill_gap(
     job_id: int,
+    application_id: Optional[int] = Query(
+        None,
+        description="Tracked application whose submitted resume snapshot to use",
+    ),
     current_user_id: int = Depends(security_service.get_user_from_token),
     db: Session = Depends(get_db)
 ):
     """
     Get detailed skill gap analysis for a specific job.
     Shows matched skills, missing skills, and learning resources.
+
+    Pass application_id to analyse the resume version that was submitted with
+    that tracked application instead of the user's current resume.
     """
     # Get user and job
     user = db.query(User).filter(User.id == current_user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    ensure_user_resume_text(user, db)
+    resume_text, used_snapshot = resolve_resume_text_for_application(
+        db, user, job_id, application_id
+    )
     
     job = db.query(JobListing).filter(JobListing.id == job_id).first()
     if not job or not job.description:
         raise HTTPException(status_code=404, detail="Job not found")
     
     # Calculate detailed skill gaps dynamically (memoised per resume + job).
-    dynamic_report = await _cached_skill_gap_report(
-        user, user.resume_text, job.description
+    dynamic_report = await get_cached_skill_gap_report(
+        user, resume_text, job.description
     )
     
     return {
@@ -816,6 +798,8 @@ async def get_skill_gap(
             "company": job.company,
             "location": job.location
         },
+        "application_id": application_id,
+        "resume_snapshot_used": used_snapshot,
         "overall_match_percentage": dynamic_report["overall_match_percentage"],
         "overall_match": dynamic_report["overall_match_percentage"],
         "category_gaps": dynamic_report["category_gaps"],
@@ -880,24 +864,33 @@ async def analyze_resume_vs_job(
 @router.get("/improvement-resources/{job_id}")
 async def get_improvement_resources(
     job_id: int,
+    application_id: Optional[int] = Query(
+        None,
+        description="Tracked application whose submitted resume snapshot to use",
+    ),
     current_user_id: int = Depends(security_service.get_user_from_token),
     db: Session = Depends(get_db)
 ):
     """
     Get personalized learning resources to bridge skill gaps for a job.
+
+    Pass application_id to use the resume version submitted with that tracked
+    application instead of the user's current resume.
     """
     user = db.query(User).filter(User.id == current_user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    ensure_user_resume_text(user, db)
+    resume_text, used_snapshot = resolve_resume_text_for_application(
+        db, user, job_id, application_id
+    )
     
     job = db.query(JobListing).filter(JobListing.id == job_id).first()
     if not job or not job.description:
         raise HTTPException(status_code=404, detail="Job not found")
     
     # Get learning resources dynamically (same memoised report as skill-gap).
-    dynamic_report = await _cached_skill_gap_report(
-        user, user.resume_text, job.description
+    dynamic_report = await get_cached_skill_gap_report(
+        user, resume_text, job.description
     )
     priority_skills = dynamic_report["priority_skills"]
     learning_path = dynamic_report["learning_path"]
@@ -908,6 +901,8 @@ async def get_improvement_resources(
             "title": job.title,
             "company": job.company
         },
+        "application_id": application_id,
+        "resume_snapshot_used": used_snapshot,
         "priority_skills": priority_skills,
         "learning_resources": learning_path.get("resources", {}),
         "total_training_hours": learning_path.get("total_hours", 0),
