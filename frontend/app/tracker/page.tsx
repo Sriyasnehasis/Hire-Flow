@@ -10,10 +10,12 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  ArrowUpRight,
   Briefcase,
   Calendar,
   CalendarClock,
   CheckCircle2,
+  Clock,
   ExternalLink,
   FileText,
   Loader2,
@@ -21,6 +23,7 @@ import {
   RefreshCw,
   Send,
   Sparkles,
+  Target,
   Trash2,
   Trophy,
   X,
@@ -48,6 +51,29 @@ interface Application {
   follow_up_at: string | null;
   notes: string | null;
   status_history?: TimelineEntry[];
+}
+
+interface GapResource {
+  platform?: string;
+  hours?: number;
+  url?: string;
+}
+
+interface SkillGapReport {
+  job?: { id?: number; title?: string; company?: string; location?: string };
+  overall_match_percentage?: number;
+  overall_match?: number;
+  matched_skills?: string[];
+  matched_keywords?: string[];
+  missing_skills?: string[];
+  missing_keywords?: string[];
+  priority_skills?: string[];
+  learning_path?: {
+    resources?: Record<string, GapResource>;
+    total_hours?: number;
+    estimated_weeks?: number;
+    recommendation?: string;
+  };
 }
 
 const STAGES = [
@@ -188,6 +214,12 @@ function timelineFor(app: Application): TimelineEntry[] {
   return entries;
 }
 
+function gapTone(score: number) {
+  if (score >= 75) return { text: "text-emerald-400", bar: "bg-emerald-500" };
+  if (score >= 50) return { text: "text-amber-400", bar: "bg-amber-500" };
+  return { text: "text-red-400", bar: "bg-red-500" };
+}
+
 export default function TrackerPage() {
   const { token } = useAuth() as any;
   const [applications, setApplications] = useState<Application[]>([]);
@@ -201,6 +233,12 @@ export default function TrackerPage() {
   const [interviewDate, setInterviewDate] = useState("");
   const [followUpDate, setFollowUpDate] = useState("");
   const [appNotes, setAppNotes] = useState("");
+  const [gapByJob, setGapByJob] = useState<Record<number, SkillGapReport>>({});
+  const [gapLoadingJob, setGapLoadingJob] = useState<number | null>(null);
+  const [gapError, setGapError] = useState<{
+    jobId: number;
+    message: string;
+  } | null>(null);
 
   const fetchApplications = useCallback(async () => {
     if (!token) return;
@@ -224,6 +262,43 @@ export default function TrackerPage() {
     fetchApplications();
   }, [fetchApplications]);
 
+  /**
+   * Load the skill gap for one tracked role. Cached per job in component state
+   * so reopening a card is instant; "Re-analyze" forces a fresh comparison.
+   */
+  const loadSkillGap = useCallback(
+    async (jobId: number, force = false) => {
+      if (!token || !jobId) return;
+      if (!force && gapByJob[jobId]) return;
+      setGapLoadingJob(jobId);
+      setGapError(null);
+      try {
+        const res = await apiFetch(`/jobs/skill-gap/${jobId}`, {
+          timeoutMs: 90000,
+        });
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(
+            body.detail || "Could not analyze your fit for this role.",
+          );
+        }
+        const data = (await res.json()) as SkillGapReport;
+        setGapByJob((prev) => ({ ...prev, [jobId]: data }));
+      } catch (err) {
+        setGapError({
+          jobId,
+          message:
+            err instanceof Error
+              ? err.message
+              : "Could not analyze your fit for this role.",
+        });
+      } finally {
+        setGapLoadingJob((current) => (current === jobId ? null : current));
+      }
+    },
+    [token, gapByJob],
+  );
+
   const openDetails = (app: Application) => {
     setSelectedApp(app);
     setFormStatus(app.status);
@@ -231,6 +306,7 @@ export default function TrackerPage() {
     setFollowUpDate(toLocalInput(app.follow_up_at));
     setAppNotes(app.notes || "");
     setNotice(null);
+    void loadSkillGap(app.job_id);
   };
 
   const applyUpdate = (updated: any) => {
@@ -380,6 +456,27 @@ export default function TrackerPage() {
       ? applications.filter((app) => isClosed(app.status))
       : applications.filter((app) => app.status === stageId);
 
+  const selectedGap = selectedApp ? gapByJob[selectedApp.job_id] : undefined;
+  const selectedGapLoading = Boolean(
+    selectedApp && gapLoadingJob === selectedApp.job_id,
+  );
+  const selectedGapError =
+    selectedApp && gapError?.jobId === selectedApp.job_id
+      ? gapError.message
+      : null;
+  const gapMatch = Math.round(
+    selectedGap?.overall_match_percentage ?? selectedGap?.overall_match ?? 0,
+  );
+  const gapMatched =
+    selectedGap?.matched_skills || selectedGap?.matched_keywords || [];
+  const gapMissing =
+    selectedGap?.missing_skills || selectedGap?.missing_keywords || [];
+  const gapPriority = selectedGap?.priority_skills || [];
+  const gapResources = selectedGap?.learning_path?.resources || {};
+  const gapHours = selectedGap?.learning_path?.total_hours ?? 0;
+  const gapWeeks = selectedGap?.learning_path?.estimated_weeks ?? 0;
+  const tone = gapTone(gapMatch);
+
   return (
     <DashboardLayout title="Tracker">
       <div className="flex h-full flex-col space-y-6">
@@ -525,6 +622,14 @@ export default function TrackerPage() {
                       stageApps.map((app) => {
                         const followUp = followUpState(app);
                         const flowIndex = FLOW.indexOf(app.status);
+                        const cachedGap = gapByJob[app.job_id];
+                        const matchScore = cachedGap
+                          ? Math.round(
+                              cachedGap.overall_match_percentage ??
+                                cachedGap.overall_match ??
+                                0,
+                            )
+                          : app.ai_match_score;
                         return (
                           <motion.div
                             key={app.id}
@@ -533,9 +638,9 @@ export default function TrackerPage() {
                             className="group relative cursor-pointer overflow-hidden rounded-xl border border-border bg-bg-surface p-4 transition-all hover:border-accent/40"
                             whileHover={{ y: -2 }}
                           >
-                            {app.ai_match_score ? (
+                            {matchScore ? (
                               <span className="absolute right-2 top-2 rounded bg-accent-soft px-1.5 py-0.5 text-[8px] font-black uppercase tracking-tighter text-accent">
-                                {Math.round(app.ai_match_score)}% match
+                                {Math.round(matchScore)}% match
                               </span>
                             ) : null}
 
@@ -682,6 +787,168 @@ export default function TrackerPage() {
                     <AlertCircle size={14} /> {notice}
                   </div>
                 )}
+
+                {/* Skill gap for this role */}
+                <div className="rounded-2xl border border-border bg-bg-raised p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-text-muted">
+                      <Target size={12} className="text-accent" /> Skill gap
+                    </p>
+                    <div className="flex items-center gap-2">
+                      {selectedGap && (
+                        <button
+                          onClick={() => loadSkillGap(selectedApp.job_id, true)}
+                          disabled={selectedGapLoading}
+                          className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-[9px] font-black uppercase tracking-widest text-text-muted hover:text-accent disabled:opacity-50"
+                        >
+                          <RefreshCw
+                            size={10}
+                            className={
+                              selectedGapLoading ? "animate-spin" : ""
+                            }
+                          />
+                          Re-analyze
+                        </button>
+                      )}
+                      <Link
+                        href={`/skill-gap?job=${selectedApp.job_id}`}
+                        className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-[9px] font-black uppercase tracking-widest text-text-muted hover:text-accent"
+                      >
+                        Full report <ArrowUpRight size={10} />
+                      </Link>
+                    </div>
+                  </div>
+
+                  {selectedGapLoading && !selectedGap ? (
+                    <div className="mt-4 flex items-center gap-2 text-xs text-text-muted">
+                      <Loader2 size={13} className="animate-spin text-accent" />
+                      Comparing your resume with this role…
+                    </div>
+                  ) : selectedGapError && !selectedGap ? (
+                    <div className="mt-3 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2.5">
+                      <p className="text-[11px] font-semibold text-red-300">
+                        {selectedGapError}
+                      </p>
+                      <button
+                        onClick={() => loadSkillGap(selectedApp.job_id, true)}
+                        className="mt-2 inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-red-200 hover:text-red-100"
+                      >
+                        <RefreshCw size={10} /> Try again
+                      </button>
+                    </div>
+                  ) : selectedGap ? (
+                    <div className="mt-3 space-y-3">
+                      <div>
+                        <div className="flex items-end justify-between gap-3">
+                          <p
+                            className={`text-3xl font-display font-black ${tone.text}`}
+                          >
+                            {gapMatch}%
+                          </p>
+                          <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">
+                            {gapMatched.length} /{" "}
+                            {gapMatched.length + gapMissing.length} covered
+                          </p>
+                        </div>
+                        <div className="mt-2 h-2 overflow-hidden rounded-full bg-bg-surface">
+                          <div
+                            className={`h-full rounded-full transition-all duration-700 ${tone.bar}`}
+                            style={{
+                              width: `${Math.max(0, Math.min(gapMatch, 100))}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      {gapMissing.length ? (
+                        <div>
+                          <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">
+                            Top gaps
+                          </p>
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {gapMissing.slice(0, 8).map((skill, index) => (
+                              <span
+                                key={`${skill}-${index}`}
+                                className="rounded-md border border-red-500/30 bg-red-500/10 px-2 py-1 text-[10px] font-semibold text-red-200"
+                              >
+                                {skill}
+                              </span>
+                            ))}
+                            {gapMissing.length > 8 && (
+                              <span className="rounded-md border border-border bg-bg-surface px-2 py-1 text-[10px] font-semibold text-text-muted">
+                                +{gapMissing.length - 8} more
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+                          <CheckCircle2 size={12} /> Every required skill is
+                          covered.
+                        </p>
+                      )}
+
+                      {gapPriority.length > 0 && (
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[9px] font-black uppercase tracking-widest text-text-muted">
+                              Start here
+                            </p>
+                            {gapHours > 0 && (
+                              <p className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-accent">
+                                <Clock size={9} /> {gapHours}h · {gapWeeks}w
+                              </p>
+                            )}
+                          </div>
+                          {gapPriority.slice(0, 3).map((skill, index) => {
+                            const resource =
+                              gapResources[skill] || gapResources[skill.trim()];
+                            return (
+                              <div
+                                key={`${skill}-${index}`}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-border bg-bg-surface px-3 py-2"
+                              >
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent text-[9px] font-black text-bg-surface">
+                                    {index + 1}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <p className="truncate text-xs font-bold text-text">
+                                      {skill}
+                                    </p>
+                                    <p className="truncate text-[10px] text-text-muted">
+                                      {resource?.platform || "Pick a course"}
+                                      {resource?.hours
+                                        ? ` · ${resource.hours}h`
+                                        : ""}
+                                    </p>
+                                  </div>
+                                </div>
+                                {resource?.url && (
+                                  <a
+                                    href={resource.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border px-2 py-1 text-[9px] font-black uppercase tracking-widest text-text-muted hover:text-accent"
+                                  >
+                                    Learn <ArrowUpRight size={9} />
+                                  </a>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => loadSkillGap(selectedApp.job_id, true)}
+                      className="mt-3 inline-flex items-center gap-2 rounded-xl border border-border bg-bg-surface px-3 py-2 text-[10px] font-black uppercase tracking-widest text-text-muted hover:text-accent"
+                    >
+                      <Target size={11} /> Check my fit
+                    </button>
+                  )}
+                </div>
 
                 <div className="space-y-4">
                   <div className="space-y-2">

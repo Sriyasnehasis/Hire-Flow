@@ -2,7 +2,7 @@
 ATS Analyzer - Enhanced skill gap analysis and ATS scoring
 """
 from typing import List, Dict, Any
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 import json
 import re
 
@@ -126,9 +126,9 @@ Format the response in JSON with exactly this structure:
   "learning_path": {{
     "resources": {{
       "skill3": {{
-        "platform": "Online Course",
+        "platform": "<specific provider, e.g. Coursera, edX, Udemy>",
         "hours": 10,
-        "url": "https://www.coursera.org"
+        "url": "<direct course page URL, not a homepage>"
       }}
     }},
     "total_hours": <int hours>,
@@ -138,24 +138,17 @@ Format the response in JSON with exactly this structure:
 }}
 
 Return ONLY valid JSON. Do not write any markdown blocks (like ```json) or extra text.
+For every learning resource, use a specific course platform and a direct course URL.
+Never use placeholders such as "Online Course" or a homepage URL.
 """
         try:
             result = await _call_ai(prompt, expect_json=True)
             if isinstance(result, dict) and "overall_match_percentage" in result:
-                # The model sometimes omits the learning path or returns an
-                # empty one. Backfill it from the deterministic catalog so the
-                # "what to learn next" panel is never blank.
-                learning = result.get("learning_path") or {}
-                if not learning.get("resources"):
-                    priorities = (
-                        result.get("priority_skills")
-                        or result.get("missing_keywords")
-                        or []
-                    )
-                    result["learning_path"] = ATSAnalyzer.generate_learning_path(
-                        priorities[:5]
-                    )
-                return result
+                # The model sometimes returns placeholder courses ("Online
+                # Course" with a homepage URL) or omits the learning path.
+                # Normalise to concrete catalog resources so the "what to
+                # learn next" panel always has a real, clickable course.
+                return ATSAnalyzer._ensure_concrete_learning_path(result)
         except Exception as e:
             print(f"[AI ATS ANALYZER ERROR] Dynamic analysis failed: {e}")
             
@@ -371,6 +364,104 @@ Return ONLY valid JSON. Do not write any markdown blocks (like ```json) or extra
         
         return suggestions
     
+    @staticmethod
+    def _is_generic_resource(resource: Any) -> bool:
+        """True when a resource is a placeholder rather than a real course."""
+        if not isinstance(resource, dict):
+            return True
+        platform = str(resource.get("platform") or "").strip().lower()
+        url = str(resource.get("url") or "").strip()
+        if not url:
+            return True
+        try:
+            parsed = urlparse(url)
+        except ValueError:
+            return True
+        if parsed.scheme not in {"http", "https"}:
+            return True
+        # A bare domain (path "" or "/") is a homepage, not a course.
+        if parsed.path in {"", "/"}:
+            return True
+        generic_platforms = {
+            "online course",
+            "online courses",
+            "course",
+            "courses",
+            "mooc",
+            "moocs",
+            "online learning",
+            "e-learning",
+            "elearning",
+            "self-paced course",
+            "video course",
+        }
+        return platform in generic_platforms
+
+    @staticmethod
+    def _ensure_concrete_learning_path(result: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Replace placeholder AI resources with curated, specific courses.
+
+        Models often copy the prompt's example verbatim ("Online Course" plus a
+        homepage URL). Swapping those for the deterministic catalog keeps every
+        priority skill actionable while preserving genuinely specific links.
+        """
+        learning = result.get("learning_path") or {}
+        priorities = [
+            str(skill).strip()
+            for skill in (
+                result.get("priority_skills")
+                or result.get("missing_keywords")
+                or []
+            )
+            if str(skill).strip()
+        ][:5]
+        catalog = ATSAnalyzer.generate_learning_path(priorities)["resources"]
+        catalog_by_lower = {key.lower(): value for key, value in catalog.items()}
+
+        merged: Dict[str, Any] = {}
+        for skill, resource in (learning.get("resources") or {}).items():
+            key = str(skill).strip()
+            if ATSAnalyzer._is_generic_resource(resource):
+                merged[key] = (
+                    catalog.get(key)
+                    or catalog_by_lower.get(key.lower())
+                    or resource
+                )
+            else:
+                merged[key] = resource
+
+        # Guarantee a resource for every priority skill even when the model
+        # omitted one from its learning path.
+        for skill in priorities:
+            if skill not in merged:
+                merged[skill] = catalog.get(skill) or catalog_by_lower.get(
+                    skill.lower()
+                )
+
+        merged = {key: value for key, value in merged.items() if value}
+        if not merged:
+            result["learning_path"] = ATSAnalyzer.generate_learning_path(priorities)
+            return result
+
+        total_hours = sum(
+            int((resource or {}).get("hours") or 0)
+            for resource in merged.values()
+        )
+        result["learning_path"] = {
+            **learning,
+            "resources": merged,
+            "total_hours": total_hours,
+            "estimated_weeks": max(1, round(total_hours / 10)) if total_hours else 0,
+        }
+        if not result["learning_path"].get("recommendation"):
+            weeks = result["learning_path"]["estimated_weeks"]
+            result["learning_path"]["recommendation"] = (
+                f"Start with {', '.join(priorities[:3])} — about {weeks} "
+                "week(s) at 10 hours per week."
+            )
+        return result
+
     @staticmethod
     def generate_learning_path(missing_skills: List[str]) -> Dict[str, Any]:
         """

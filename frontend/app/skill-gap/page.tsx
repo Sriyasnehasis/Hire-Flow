@@ -34,6 +34,7 @@ export default function SkillGapPage() {
   const { token } = useAuth() as any;
   const [jobs, setJobs] = useState<Job[]>([]);
   const [selectedJobId, setSelectedJobId] = useState<number | null>(null);
+  const [requestedJobId, setRequestedJobId] = useState<number | null>(null);
   const [mounted, setMounted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -47,38 +48,51 @@ export default function SkillGapPage() {
 
   useEffect(() => {
     setMounted(true);
+    // Deep link from the Application Tracker: /skill-gap?job=123
+    const raw = new URLSearchParams(window.location.search).get("job");
+    const parsed = raw ? Number(raw) : NaN;
+    if (Number.isFinite(parsed) && parsed > 0) setRequestedJobId(parsed);
   }, []);
 
-  const fetchJobs = useCallback(async () => {
-    if (!token) return;
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const data = await apiGetJson<RecommendationsResponse>(
-        "/jobs/recommendations",
-        { timeoutMs: 60000 },
-      );
-      const list = data.recommendations || [];
-      setJobs(list);
-      setSelectedJobId((current) => {
-        if (current && list.some((job) => job.job_id === current)) return current;
-        return list[0]?.job_id ?? null;
-      });
-    } catch (error) {
-      setLoadError(
-        error instanceof Error
-          ? error.message
-          : "Could not load recommended jobs.",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [token]);
+  const fetchJobs = useCallback(
+    async (preferredId?: number | null) => {
+      if (!token) return;
+      setLoading(true);
+      setLoadError(null);
+      try {
+        const data = await apiGetJson<RecommendationsResponse>(
+          "/jobs/recommendations",
+          { timeoutMs: 60000 },
+        );
+        const list = data.recommendations || [];
+        setJobs(list);
+        setSelectedJobId((current) => {
+          const preferred = preferredId ?? current;
+          if (preferred) {
+            // Keep a deep-linked or user-selected job even if it is not in the
+            // recommendation list; the report can analyze any job id.
+            if (preferred === preferredId) return preferred;
+            if (list.some((job) => job.job_id === preferred)) return preferred;
+          }
+          return list[0]?.job_id ?? null;
+        });
+      } catch (error) {
+        setLoadError(
+          error instanceof Error
+            ? error.message
+            : "Could not load recommended jobs.",
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [token],
+  );
 
   useEffect(() => {
     if (!mounted || !token) return;
-    fetchJobs();
-  }, [mounted, token, fetchJobs]);
+    fetchJobs(requestedJobId);
+  }, [mounted, token, requestedJobId, fetchJobs]);
 
   /** Analyze any pasted JD — works for every industry, not just tech roles. */
   const analyzePastedJd = async () => {
@@ -147,7 +161,7 @@ export default function SkillGapPage() {
             </p>
           </div>
           <button
-            onClick={fetchJobs}
+            onClick={() => fetchJobs()}
             disabled={loading}
             className="inline-flex items-center gap-2 self-start rounded-xl border border-border bg-bg-surface px-4 py-2.5 text-[10px] font-black uppercase tracking-widest text-text-muted transition-colors hover:text-text disabled:opacity-50"
           >
@@ -223,7 +237,7 @@ export default function SkillGapPage() {
                     {loadError}
                   </p>
                   <button
-                    onClick={fetchJobs}
+                    onClick={() => fetchJobs()}
                     className="text-[10px] font-black uppercase tracking-widest text-accent hover:underline"
                   >
                     Try again

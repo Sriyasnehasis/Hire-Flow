@@ -11,8 +11,10 @@ from app.services.ats_analyzer import ats_analyzer
 from pydantic import BaseModel
 from typing import Optional, List
 import datetime
+import hashlib
 import json
 import re
+import time
 
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
 
@@ -728,6 +730,60 @@ async def bulk_apply(user_id: int, domain: str, db: Session = Depends(get_db)):
 
 # ========== SEGMENT E: SKILL GAP ANALYSIS ==========
 
+# AI-backed analysis can return slightly different numbers on every call. That
+# is fine for a one-off report but confusing when the same tracked application
+# shows a different match each time it is opened. Memoise by user + resume +
+# job description so a report stays stable until the resume changes.
+_SKILL_GAP_CACHE_TTL = 3600
+_SKILL_GAP_CACHE_MAX = 512
+_skill_gap_cache: dict[str, tuple[float, dict]] = {}
+
+
+def _skill_gap_cache_key(user_id: int, resume_text: str, job_description: str) -> str:
+    digest = hashlib.sha256(
+        f"{resume_text or ''}\n---\n{job_description or ''}".encode("utf-8")
+    ).hexdigest()
+    return f"skillgap:{user_id}:{digest}"
+
+
+async def _cached_skill_gap_report(
+    user: User, resume_text: str, job_description: str
+) -> dict:
+    key = _skill_gap_cache_key(user.id, resume_text, job_description)
+    now = time.time()
+    entry = _skill_gap_cache.get(key)
+    if entry and now - entry[0] < _SKILL_GAP_CACHE_TTL:
+        return entry[1]
+
+    # Shared cache across workers when Redis is available.
+    from app.core.redis_client import redis_client
+
+    cached_raw = redis_client.get(key)
+    if cached_raw:
+        try:
+            cached = json.loads(cached_raw)
+            if isinstance(cached, dict) and "overall_match_percentage" in cached:
+                _skill_gap_cache[key] = (now, cached)
+                return cached
+        except (ValueError, TypeError):
+            pass
+
+    report = await ats_analyzer.analyze_resume_dynamic(
+        resume_text,
+        job_description,
+        years_of_experience=user.years_of_experience,
+        preferred_roles=user.preferred_roles,
+    )
+
+    _skill_gap_cache[key] = (now, report)
+    redis_client.set(key, json.dumps(report), ex=_SKILL_GAP_CACHE_TTL)
+    if len(_skill_gap_cache) > _SKILL_GAP_CACHE_MAX:
+        oldest = sorted(_skill_gap_cache.items(), key=lambda item: item[1][0])
+        for old_key, _ in oldest[: len(_skill_gap_cache) - _SKILL_GAP_CACHE_MAX]:
+            _skill_gap_cache.pop(old_key, None)
+    return report
+
+
 @router.get("/skill-gap/{job_id}")
 async def get_skill_gap(
     job_id: int,
@@ -748,12 +804,9 @@ async def get_skill_gap(
     if not job or not job.description:
         raise HTTPException(status_code=404, detail="Job not found")
     
-    # Calculate detailed skill gaps dynamically
-    dynamic_report = await ats_analyzer.analyze_resume_dynamic(
-        user.resume_text,
-        job.description,
-        years_of_experience=user.years_of_experience,
-        preferred_roles=user.preferred_roles
+    # Calculate detailed skill gaps dynamically (memoised per resume + job).
+    dynamic_report = await _cached_skill_gap_report(
+        user, user.resume_text, job.description
     )
     
     return {
@@ -842,12 +895,9 @@ async def get_improvement_resources(
     if not job or not job.description:
         raise HTTPException(status_code=404, detail="Job not found")
     
-    # Get learning resources dynamically
-    dynamic_report = await ats_analyzer.analyze_resume_dynamic(
-        user.resume_text,
-        job.description,
-        years_of_experience=user.years_of_experience,
-        preferred_roles=user.preferred_roles
+    # Get learning resources dynamically (same memoised report as skill-gap).
+    dynamic_report = await _cached_skill_gap_report(
+        user, user.resume_text, job.description
     )
     priority_skills = dynamic_report["priority_skills"]
     learning_path = dynamic_report["learning_path"]
